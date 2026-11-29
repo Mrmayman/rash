@@ -108,7 +108,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
             builder.add_sprite(sprite);
         }
 
-        self.load_original_var_values(&mut builder, &variable_map);
+        self.load_original_var_values(&mut builder, &variable_map, &list_map);
         // TODO: self.load_original_list_values(&mut builder, &list_map);
 
         sprite_order.sort_by_key(|(_, order)| *order);
@@ -125,6 +125,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
         &self,
         builder: &mut ProjectBuilder,
         variable_map: &HashMap<String, Ptr>,
+        list_map: &HashMap<String, ListId>,
     ) {
         for sprite in &self.json.targets {
             if sprite.is_stage {
@@ -132,27 +133,40 @@ impl<R: Read + Seek> ProjectLoader<R> {
                     .original_values
                     .extend(sprite.variables.iter().filter_map(|(k, v)| {
                         let p = variable_map.get(k)?;
-                        let val = v.get(1)?;
-                        let val = match val {
-                            Value::Bool(b) => ScratchObject::Bool(*b),
-                            Value::Number(number) => ScratchObject::Number(number.as_f64()?),
-                            Value::String(s) => {
-                                let num = data_types::string_to_number(s);
-                                if data_types::number_to_string(num).as_str() == s {
-                                    ScratchObject::Number(num)
-                                } else {
-                                    ScratchObject::String(s.into())
-                                }
-                            }
-                            _ => return None,
-                        };
+                        let val = get_value(v.get(1)?)?;
                         Some((*p, val))
+                    }));
+                builder
+                    .original_lists
+                    .extend(sprite.lists.iter().filter_map(|(k, (_, v))| {
+                        let p = list_map.get(k)?;
+                        let vals = v
+                            .iter()
+                            .map(|n| Some(get_value(n)?))
+                            .collect::<Option<Vec<_>>>()?;
+                        Some((*p, vals))
                     }));
             } else {
                 // TODO: local variables
             }
         }
     }
+}
+
+fn get_value(val: &Value) -> Option<ScratchObject> {
+    Some(match val {
+        Value::Bool(b) => ScratchObject::Bool(*b),
+        Value::Number(number) => ScratchObject::Number(number.as_f64()?),
+        Value::String(s) => {
+            let num = data_types::string_to_number(s);
+            if data_types::number_to_string(num).as_str() == s {
+                ScratchObject::Number(num)
+            } else {
+                ScratchObject::String(s.into())
+            }
+        }
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone)]

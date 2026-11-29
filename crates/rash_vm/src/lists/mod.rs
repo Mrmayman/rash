@@ -6,6 +6,8 @@ use std::ptr;
 use crate::ScratchObject;
 use crate::data_types::ScratchCmp;
 
+mod iter;
+
 const _A: () = {
     assert!(mem::size_of::<ScratchListDummy>() == mem::size_of::<ScratchList<ScratchObject>>());
     assert!(mem::size_of::<ScratchListDummy>() == mem::size_of::<ScratchList<f64>>());
@@ -58,14 +60,15 @@ pub struct ScratchList<T: Clone + Default> {
     cap: NonZero<u32>,
 }
 
-impl<T: Clone + Default> Clone for ScratchList<T> {
+impl<T: Clone + Default + std::fmt::Debug> Clone for ScratchList<T> {
     fn clone(&self) -> Self {
         let cap = self.cap;
         let buf = Self::alloc_buf(cap);
 
         unsafe {
             for i in 0..cap.get() as usize {
-                buf.add(i).write((&*self.buf.add(i)).clone());
+                let obj = &*self.buf.add(i);
+                buf.add(i).write(obj.clone());
             }
         }
 
@@ -269,6 +272,18 @@ impl<T: Clone + Default> ScratchList<T> {
         let selected: &T = if within_bounds { live } else { &T::default() };
         selected.clone()
     }
+
+    /// Reserves space for at least `n` additional elements,
+    /// doubling capacity until enough space is available.
+    pub fn reserve(&mut self, n: usize) {
+        let required = (self.len as usize)
+            .checked_add(n)
+            .expect("ScratchList capacity overflow");
+
+        while (self.cap.get() as usize) < required {
+            self.grow();
+        }
+    }
 }
 
 impl<T: Clone + ScratchCmp + Default> ScratchList<T> {
@@ -295,5 +310,23 @@ impl<T: Clone + Default> Drop for ScratchList<T> {
             }
         }
         Self::dealloc_buf(base, self.cap);
+    }
+}
+
+impl<T: Clone + Default> FromIterator<T> for ScratchList<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut list = Self::new();
+        let iter = iter.into_iter();
+        list.reserve(iter.size_hint().0);
+        for value in iter {
+            list.push(value);
+        }
+        list
+    }
+}
+
+impl<T: Clone + Default + std::fmt::Debug> std::fmt::Debug for ScratchList<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
     }
 }

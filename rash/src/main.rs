@@ -273,5 +273,5 @@ fn run_demo() {
     let mut vm = builder.build();
     let mut state = RunState::default();
     while !vm.update(&mut state) {}
-    rash_vm::print_memory(&vm.memory);
+    rash_vm::print_memory(&vm);
 }

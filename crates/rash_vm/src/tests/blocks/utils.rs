@@ -1,10 +1,10 @@
 use crate::{
-    ProjectBuilder, SpriteBuilder, compiler::ScratchBlock, data_types::ScratchObject,
+    ProjectBuilder, Runtime, SpriteBuilder, compiler::ScratchBlock, data_types::ScratchObject,
     print_function_addresses, print_memory, runtime::Script,
 };
 use rash_core::RunState;
 
-fn run(program: Vec<ScratchBlock>) -> Box<[ScratchObject]> {
+fn run(program: Vec<ScratchBlock>) -> Runtime {
     let mut sprite = SpriteBuilder::new();
     sprite.add_script(Script::new_green_flag(program));
     let mut builder = ProjectBuilder::new();
@@ -13,7 +13,7 @@ fn run(program: Vec<ScratchBlock>) -> Box<[ScratchObject]> {
     let mut state = RunState::default(); // No graphics operations here
 
     while !vm.update(&mut state) {}
-    vm.memory
+    vm
 }
 
 /// Simple headless runner for the JIT, limited in scope.
@@ -36,9 +36,9 @@ pub fn run_code<'a>(code: Vec<ScratchBlock>) -> Box<[ScratchObject]> {
     if std::env::var("RASH_PRINT_FUNCTIONS").is_ok() {
         print_function_addresses();
     }
-    let memory = run(code);
+    let vm = run(code);
     if std::env::var("RASH_PRINT_MEMORY").is_ok() {
-        print_memory(&memory);
+        print_memory(&vm);
     }
-    memory
+    vm.memory
 }

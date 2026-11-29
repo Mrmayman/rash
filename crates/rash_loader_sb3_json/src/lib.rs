@@ -54,7 +54,7 @@ pub struct Target {
     pub is_stage: bool,
     pub name: String,
     pub variables: BTreeMap<String, Vec<Value>>,
-    pub lists: Value,
+    pub lists: BTreeMap<String, (String, Vec<Value>)>,
     pub broadcasts: Value,
     pub blocks: IndexMap<String, JsonBlock>,
     pub comments: Value,

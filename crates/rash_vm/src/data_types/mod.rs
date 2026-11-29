@@ -41,6 +41,24 @@ impl Default for ScratchObject {
     }
 }
 
+impl From<f64> for ScratchObject {
+    fn from(value: f64) -> Self {
+        ScratchObject::Number(value)
+    }
+}
+
+impl From<EcoString> for ScratchObject {
+    fn from(value: EcoString) -> Self {
+        ScratchObject::String(value)
+    }
+}
+
+impl From<bool> for ScratchObject {
+    fn from(value: bool) -> Self {
+        ScratchObject::Bool(value)
+    }
+}
+
 const _E: () = {
     assert!(std::mem::size_of::<ScratchObject>() == 24);
 };

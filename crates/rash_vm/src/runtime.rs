@@ -1,11 +1,11 @@
-use std::{collections::HashMap, fmt::Debug, sync::Arc};
+use std::{collections::HashMap, fmt::Debug, mem, sync::Arc};
 
 use cranelift::codegen::CompiledCode;
 use ecow::EcoString;
 use memmap2::Mmap;
 
 use crate::{
-    Ptr,
+    ListId, Ptr,
     compile_fn::{compile, prepare_buffer},
     compiler::{FuncMap, ScratchBlock},
     config::print_blocks,
@@ -184,8 +184,8 @@ impl SpriteBuilder {
 #[derive(Default)]
 pub struct ProjectBuilder {
     pub(crate) runtime: Runtime,
-    // TODO: Read original values from SB3
     pub original_values: HashMap<Ptr, ScratchObject>,
+    pub original_lists: HashMap<ListId, Vec<ScratchObject>>,
 }
 
 impl Clone for ProjectBuilder {
@@ -195,7 +195,8 @@ impl Clone for ProjectBuilder {
             // structures in runtime (like ScratchThread)
             // haven't been initialized yet
             runtime: self.runtime.clone_private(),
-            original_values: HashMap::new(),
+            original_values: self.original_values.clone(),
+            original_lists: self.original_lists.clone(),
         }
     }
 }
@@ -254,22 +255,23 @@ impl ProjectBuilder {
             })
             .collect();
 
-        self.runtime.lists = (0..analysis.list_buf_len)
+        let (l1, l2) = (0..analysis.list_buf_len)
             .into_iter()
             .map(|n| {
-                // TODO: self.original_lists
-                // TODO: suitable type based on analysis and self.original_lists
-                ScratchListDummy::from_list(&ScratchList::<ScratchObject>::new())
+                let l = self
+                    .original_lists
+                    .remove(&ListId(n))
+                    .map(|n| ScratchList::from_iter(n))
+                    .unwrap_or_else(|| ScratchList::<ScratchObject>::new());
+                let ld = ScratchListDummy::from_list(&l);
+                mem::forget(l);
+                // TODO: type checking
+                (VarTypeChecked::Object, ld)
             })
-            .collect();
+            .unzip::<_, _, Vec<_>, Vec<_>>();
 
-        self.runtime.lists_ty = (0..analysis.list_buf_len)
-            .into_iter()
-            .map(|n| {
-                // TODO: suitable type based on analysis and self.original_lists
-                VarTypeChecked::Object
-            })
-            .collect();
+        self.runtime.lists = l2.into_boxed_slice();
+        self.runtime.lists_ty = l1.into_boxed_slice();
 
         for (sprite_id, script) in &mut self.runtime.scripts.custom_blocks {
             let MaybeCompiled::ToCompile(scr) = &script.script else {
@@ -463,6 +465,37 @@ impl Runtime {
                 .map(|n| unsafe { n.clone_unsafe() })
                 .collect(),
             lists_ty: self.lists_ty.clone(),
+        }
+    }
+
+    pub fn num_lists(&self) -> usize {
+        self.lists.len()
+    }
+
+    pub fn get_list(&self, id: ListId) -> ScratchList<ScratchObject> {
+        let list = &self.lists[id.0];
+        unsafe {
+            let ty = self.lists_ty[id.0];
+            match ty {
+                VarTypeChecked::Number => {
+                    let list: &ScratchList<f64> = mem::transmute(list);
+                    list.into_iter().map(|n| (*n).into()).collect()
+                }
+                VarTypeChecked::Bool => {
+                    let list: &ScratchList<bool> = mem::transmute(list);
+                    list.into_iter().map(|n| (*n).into()).collect()
+                }
+                VarTypeChecked::String => {
+                    let list: &ScratchList<String> = mem::transmute(list);
+                    list.into_iter()
+                        .map(|n| ScratchObject::String(n.clone().into()))
+                        .collect()
+                }
+                VarTypeChecked::Object => {
+                    let l: &ScratchList<ScratchObject> = mem::transmute(list);
+                    l.clone()
+                }
+            }
         }
     }
 }

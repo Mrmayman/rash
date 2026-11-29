@@ -95,7 +95,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         if std::env::var("RASH_PRINT_MEMORY").is_ok() {
-            rash_vm::print_memory(&self.vm.memory);
+            rash_vm::print_memory(&self.vm);
         }
     }
 }
