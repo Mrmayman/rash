@@ -63,6 +63,7 @@ pub mod error;
 mod gapvec;
 mod input_primitives;
 mod jit_func;
+mod lists;
 pub mod runtime;
 mod variable_storage;
 
@@ -72,26 +73,35 @@ mod tests;
 pub use callbacks::print_function_addresses;
 pub use compiler::ScratchBlock;
 pub use data_types::ScratchObject;
-pub use input_primitives::{Input, Ptr};
+pub use input_primitives::{Input, ListId, Ptr};
 pub use rash_core::*;
 pub use runtime::{ProjectBuilder, Runtime, Script, SpriteBuilder};
 
-pub fn print_memory(memory: &[ScratchObject]) {
-    println!("memory: {:X}", memory.as_ptr() as usize);
+pub fn print_memory(vm: &Runtime) {
+    println!(
+        "\n==== VARS (ptr: 0x{:x}) ====",
+        vm.memory.as_ptr() as usize
+    );
 
     // Only print the changed values that aren't zero.
-    let print_until_idx = memory
+    let print_until_idx = vm
+        .memory
         .iter()
         .enumerate()
         .rev()
         .find(|(_, n)| !matches!(**n, ScratchObject::Number(0.0)))
         .map(|(i, _)| i);
     if let Some(print_until_idx) = print_until_idx {
-        for (i, obj) in memory.iter().enumerate().take(print_until_idx + 1) {
-            println!("{i}: {obj:?}");
+        for (i, obj) in vm.memory.iter().enumerate().take(print_until_idx + 1) {
+            println!("var{i}: {obj:?}");
         }
     }
     println!("...: {:?}", ScratchObject::Number(0.0));
+
+    println!("\n==== LISTS ====");
+    for id in 0..vm.num_lists() {
+        println!("list{id}: {:?}", vm.get_list(ListId(id)));
+    }
 }
 
 pub mod builder {

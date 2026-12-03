@@ -55,67 +55,18 @@ pub fn variable_field(b: &Block) -> Result<&str, Sb3Error> {
     expect_str(variable, "b.fields.VARIABLE").trace(F)
 }
 
-pub fn boolean(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, Sb3Error> {
-    const F: &str = "get::boolean";
+pub fn list_field(b: &Block) -> Result<&str, Sb3Error> {
+    const F: &str = "get::list_field";
+    let list = get_idx_array(b.fields.list.as_ref(), 1, "b.fields.LIST").trace(F)?;
+    expect_str(list, "b.fields.LIST").trace(F)
+}
+
+pub fn object(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, Sb3Error> {
+    const F: &str = "get::number";
     let Some(input) = b.inputs.get(name) else {
         return Ok(false.into());
     };
     let input = expect_array(input, || format!("b.inputs.{name}")).trace(F)?;
-    let input = match idx_array(input, 1, || format!("b.inputs.{name}[1]")).trace(F)? {
-        serde_json::Value::Null => false.into(),
-        serde_json::Value::String(n) => match ctx.get_block(n).unwrap().clone() {
-            JsonBlock::Block { block } => load_block(&block, ctx).trace(F)?.into(),
-            JsonBlock::Array(_) => todo!(),
-        },
-        serde_json::Value::Array(vec) => {
-            let n = vec
-                .first()
-                .ok_or_else(|| RashError::field_not_found(&format!("b.inputs.{name}[1][0]")))
-                .trace(F)?
-                .as_i64()
-                .unwrap();
-            match n {
-                json_id::NUMBER
-                | json_id::ANGLE
-                | json_id::INTEGER
-                | json_id::POSITIVE_NUMBER
-                | json_id::POSITIVE_INTEGER => match vec.get(1) {
-                    Some(serde_json::Value::Number(number)) => number.as_f64().unwrap().into(),
-                    Some(serde_json::Value::String(string)) => string_to_number(string).into(),
-                    None => {
-                        return Err(RashError::field_not_found(&format!(
-                            "b.inputs.{name}[1][1]"
-                        )))
-                        .trace(F);
-                    }
-                    _ => panic!(),
-                },
-                json_id::STRING => get_expect_str(vec.get(1), || format!("b.inputs.{name}[1][1]"))
-                    .trace(F)?
-                    .into(),
-                json_id::VARIABLE => {
-                    let id =
-                        get_expect_str(vec.get(2), || format!("b.inputs.{name}[1][2]")).trace(F)?;
-                    let ptr = ctx.get_var(id);
-                    ScratchBlock::VarRead(ptr).into()
-                }
-                _ => {
-                    panic!("Unknown array input: {vec:?}")
-                }
-            }
-        }
-        _ => {
-            panic!("Unknown input: {:?}", b.inputs)
-        }
-    };
-
-    Ok(input)
-}
-
-pub fn number(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, Sb3Error> {
-    const F: &str = "get::number";
-
-    let input = get_expect_array(b.inputs.get(name), || format!("b.inputs.{name}")).trace(F)?;
     let input = match idx_array(input, 1, || format!("b.inputs.{name}[1]")).trace(F)? {
         serde_json::Value::Null => false.into(),
         serde_json::Value::String(n) => match ctx.get_block(n).unwrap().clone() {
@@ -154,7 +105,8 @@ pub fn number(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, 
                     }
                 }
                 json_id::VARIABLE => {
-                    let id = vec.get(2).unwrap().as_str().unwrap();
+                    let id =
+                        get_expect_str(vec.get(2), || format!("b.inputs.{name}[1][2]")).trace(F)?;
                     let ptr = ctx.get_var(id);
                     ScratchBlock::VarRead(ptr).into()
                 }

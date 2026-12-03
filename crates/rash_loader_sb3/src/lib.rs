@@ -9,7 +9,7 @@ use json::{Block, JsonBlock, JsonStruct};
 
 use rash_core::{CostumeStore, SpriteLoadData};
 use rash_vm::{
-    Input, Ptr, ScratchBlock, ScratchObject, data_types,
+    Input, ListId, Ptr, ScratchBlock, ScratchObject, data_types,
     error::{ErrorConvert, RashError, Trace},
     runtime::{CustomBlockId, ProjectBuilder, SpriteBuilder},
 };
@@ -70,6 +70,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
         let mut builder = ProjectBuilder::new();
         let mut costumes = CostumeStore::new();
         let mut variable_map = HashMap::new();
+        let mut list_map = HashMap::new();
         let mut state_map = HashMap::new();
 
         let mut custom_block_num = 0;
@@ -98,6 +99,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
             load_blocks(
                 sprite_json,
                 &mut variable_map,
+                &mut list_map,
                 &mut custom_block_num,
                 &mut sprite,
             )?;
@@ -106,7 +108,8 @@ impl<R: Read + Seek> ProjectLoader<R> {
             builder.add_sprite(sprite);
         }
 
-        self.load_original_var_values(&mut builder, &variable_map);
+        self.load_original_var_values(&mut builder, &variable_map, &list_map);
+        // TODO: self.load_original_list_values(&mut builder, &list_map);
 
         sprite_order.sort_by_key(|(_, order)| *order);
         let sprite_order = sprite_order.into_iter().map(|(id, _)| id).collect();
@@ -122,6 +125,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
         &self,
         builder: &mut ProjectBuilder,
         variable_map: &HashMap<String, Ptr>,
+        list_map: &HashMap<String, ListId>,
     ) {
         for sprite in &self.json.targets {
             if sprite.is_stage {
@@ -129,27 +133,40 @@ impl<R: Read + Seek> ProjectLoader<R> {
                     .original_values
                     .extend(sprite.variables.iter().filter_map(|(k, v)| {
                         let p = variable_map.get(k)?;
-                        let val = v.get(1)?;
-                        let val = match val {
-                            Value::Bool(b) => ScratchObject::Bool(*b),
-                            Value::Number(number) => ScratchObject::Number(number.as_f64()?),
-                            Value::String(s) => {
-                                let num = data_types::string_to_number(s);
-                                if data_types::number_to_string(num).as_str() == s {
-                                    ScratchObject::Number(num)
-                                } else {
-                                    ScratchObject::String(s.into())
-                                }
-                            }
-                            _ => return None,
-                        };
+                        let val = get_value(v.get(1)?)?;
                         Some((*p, val))
+                    }));
+                builder
+                    .original_lists
+                    .extend(sprite.lists.iter().filter_map(|(k, (_, v))| {
+                        let p = list_map.get(k)?;
+                        let vals = v
+                            .iter()
+                            .map(|n| Some(get_value(n)?))
+                            .collect::<Option<Vec<_>>>()?;
+                        Some((*p, vals))
                     }));
             } else {
                 // TODO: local variables
             }
         }
     }
+}
+
+fn get_value(val: &Value) -> Option<ScratchObject> {
+    Some(match val {
+        Value::Bool(b) => ScratchObject::Bool(*b),
+        Value::Number(number) => ScratchObject::Number(number.as_f64()?),
+        Value::String(s) => {
+            let num = data_types::string_to_number(s);
+            if data_types::number_to_string(num).as_str() == s {
+                ScratchObject::Number(num)
+            } else {
+                ScratchObject::String(s.into())
+            }
+        }
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -163,6 +180,7 @@ struct CustomBlockDef {
 struct CompileContext<'a> {
     sprite_json: json::Target,
     variable_map: &'a mut HashMap<String, Ptr>,
+    list_map: &'a mut HashMap<String, ListId>,
 
     custom_block_defs: HashMap<String, CustomBlockDef>,
     custom_block_num: &'a mut usize,
@@ -177,6 +195,16 @@ impl CompileContext<'_> {
         } else {
             let ptr = Ptr(self.variable_map.len());
             self.variable_map.insert(variable.to_owned(), ptr);
+            ptr
+        }
+    }
+
+    fn get_list(&mut self, list: &str) -> ListId {
+        if let Some(ptr) = self.list_map.get(list) {
+            *ptr
+        } else {
+            let ptr = ListId(self.list_map.len());
+            self.list_map.insert(list.to_owned(), ptr);
             ptr
         }
     }
@@ -269,7 +297,7 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             let variable_id = get::variable_field(b)?;
             let variable_ptr = ctx.get_var(variable_id);
 
-            let value = get::number(b, ctx, "VALUE").trace("Block::compile.data_setvariableto")?;
+            let value = get::object(b, ctx, "VALUE").trace("Block::compile.data_setvariableto")?;
 
             Ok(ScratchBlock::VarSet(variable_ptr, value))
         }
@@ -294,29 +322,29 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         "data_changevariableby" => {
             let variable = get::variable_field(b)?;
             let value =
-                get::number(b, ctx, "VALUE").trace("Block::compile.data_changevariableby")?;
+                get::object(b, ctx, "VALUE").trace("Block::compile.data_changevariableby")?;
             Ok(ScratchBlock::VarChange(ctx.get_var(variable), value))
         }
         "motion_gotoxy" => {
-            let x = get::number(b, ctx, "X").trace("Block::compile.motion_gotoxy")?;
-            let y = get::number(b, ctx, "Y").trace("Block::compile.motion_gotoxy")?;
+            let x = get::object(b, ctx, "X").trace("Block::compile.motion_gotoxy")?;
+            let y = get::object(b, ctx, "Y").trace("Block::compile.motion_gotoxy")?;
 
             Ok(ScratchBlock::MotionGoToXY(x, y))
         }
         "motion_setx" => {
-            let n = get::number(b, ctx, "X").trace("Block::compile.motion_setx")?;
+            let n = get::object(b, ctx, "X").trace("Block::compile.motion_setx")?;
             Ok(ScratchBlock::MotionSetX(n))
         }
         "motion_sety" => {
-            let n = get::number(b, ctx, "Y").trace("Block::compile.motion_sety")?;
+            let n = get::object(b, ctx, "Y").trace("Block::compile.motion_sety")?;
             Ok(ScratchBlock::MotionSetY(n))
         }
         "motion_changexby" => {
-            let val = get::number(b, ctx, "DX").trace("Block::compile.motion_changexby")?;
+            let val = get::object(b, ctx, "DX").trace("Block::compile.motion_changexby")?;
             Ok(ScratchBlock::MotionChangeX(val))
         }
         "motion_changeyby" => {
-            let val = get::number(b, ctx, "DY").trace("Block::compile.motion_changeyby")?;
+            let val = get::object(b, ctx, "DY").trace("Block::compile.motion_changeyby")?;
             Ok(ScratchBlock::MotionChangeY(val))
         }
         "motion_xposition" => Ok(ScratchBlock::MotionGetX),
@@ -367,7 +395,7 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             let args: Result<Vec<Input>, Sb3Error> = block
                 .args
                 .iter()
-                .map(|n| get::number(b, ctx, n).trace("Block::compile.procedures_call"))
+                .map(|n| get::object(b, ctx, n).trace("Block::compile.procedures_call"))
                 .collect();
             let args = args?;
 
@@ -378,6 +406,17 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             })
         }
         "argument_reporter_string_number" => blocks::argument_reporter(b, ctx),
+        "data_deletealloflist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            Ok(ScratchBlock::ListClear(list_id))
+        }
+        "data_addtolist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_addtolist")?;
+            Ok(ScratchBlock::ListPush(list_id, obj))
+        }
         _ => {
             println!("Unknown opcode: {}\n{b:#?}\n", b.opcode);
             Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))

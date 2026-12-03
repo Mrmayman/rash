@@ -1,18 +1,19 @@
-use std::{collections::HashMap, fmt::Debug, sync::Arc};
+use std::{collections::HashMap, fmt::Debug, mem, sync::Arc};
 
 use cranelift::codegen::CompiledCode;
 use ecow::EcoString;
 use memmap2::Mmap;
 
 use crate::{
-    Ptr,
+    ListId, Ptr,
     compile_fn::{compile, prepare_buffer},
     compiler::{FuncMap, ScratchBlock},
     config::print_blocks,
     data_types::ScratchObject,
-    effects::{Effects, VariableWrite},
+    effects::{Effects, VarTypeChecked, VariableWrite},
     gapvec::GapVec,
     jit_func::JitFunction,
+    lists::{ScratchList, ScratchListDummy},
 };
 use rash_core::{CostumeStore, RunState, SpriteId, SpriteLoadData};
 
@@ -183,8 +184,8 @@ impl SpriteBuilder {
 #[derive(Default)]
 pub struct ProjectBuilder {
     pub(crate) runtime: Runtime,
-    // TODO: Read original values from SB3
     pub original_values: HashMap<Ptr, ScratchObject>,
+    pub original_lists: HashMap<ListId, Vec<ScratchObject>>,
 }
 
 impl Clone for ProjectBuilder {
@@ -194,7 +195,8 @@ impl Clone for ProjectBuilder {
             // structures in runtime (like ScratchThread)
             // haven't been initialized yet
             runtime: self.runtime.clone_private(),
-            original_values: HashMap::new(),
+            original_values: self.original_values.clone(),
+            original_lists: self.original_lists.clone(),
         }
     }
 }
@@ -238,16 +240,9 @@ impl ProjectBuilder {
         self.runtime.costumes = costumes;
     }
 
+    // This is where all your magic happens :D
     #[must_use]
     pub fn build(mut self) -> Runtime {
-        // This is where all your magic happens :D
-        self.compile();
-
-        self.runtime.init();
-        self.runtime
-    }
-
-    fn compile(&mut self) {
         let analysis = self.analyze_custom_blocks();
 
         self.runtime.memory = (0..analysis.var_buf_len)
@@ -259,6 +254,24 @@ impl ProjectBuilder {
                     .unwrap_or(ScratchObject::Number(0.0))
             })
             .collect();
+
+        let (l1, l2) = (0..analysis.list_buf_len)
+            .into_iter()
+            .map(|n| {
+                let l = self
+                    .original_lists
+                    .remove(&ListId(n))
+                    .map(|n| ScratchList::from_iter(n))
+                    .unwrap_or_else(|| ScratchList::<ScratchObject>::new());
+                let ld = ScratchListDummy::from_list(&l);
+                mem::forget(l);
+                // TODO: type checking
+                (VarTypeChecked::Object, ld)
+            })
+            .unzip::<_, _, Vec<_>, Vec<_>>();
+
+        self.runtime.lists = l2.into_boxed_slice();
+        self.runtime.lists_ty = l1.into_boxed_slice();
 
         for (sprite_id, script) in &mut self.runtime.scripts.custom_blocks {
             let MaybeCompiled::ToCompile(scr) = &script.script else {
@@ -286,6 +299,8 @@ impl ProjectBuilder {
             let (thread, static_strings) = compile(
                 &scr.blocks,
                 &self.runtime.memory,
+                &self.runtime.lists,
+                &self.runtime.lists_ty,
                 *sprite_id,
                 script.num_args,
                 scr.kind.is_screen_refresh(),
@@ -338,6 +353,8 @@ impl ProjectBuilder {
             let (thread, static_strings) = compile(
                 &scr.blocks,
                 &self.runtime.memory,
+                &self.runtime.lists,
+                &self.runtime.lists_ty,
                 *sprite_id,
                 0,
                 true,
@@ -356,6 +373,9 @@ impl ProjectBuilder {
             *script = MaybeCompiled::Compiled(thread);
             self.runtime.static_strings.extend(static_strings);
         }
+
+        self.runtime.init();
+        self.runtime
     }
 
     pub fn set_init_state(&mut self, state_map: HashMap<SpriteId, SpriteLoadData>) {
@@ -374,6 +394,8 @@ pub struct Runtime {
     pub sprite_load_info: HashMap<SpriteId, SpriteLoadData>,
     static_strings: Vec<EcoString>,
     pub memory: Box<[ScratchObject]>,
+    lists: Box<[ScratchListDummy]>,
+    lists_ty: Box<[VarTypeChecked]>,
 }
 
 impl Runtime {
@@ -421,8 +443,13 @@ impl Runtime {
         });
     }
 
-    // Our runtime holds on to pointers and other unsafe stuff,
-    // wouldn't want to clone *that* in public.
+    /// Private, unsafe cloning implementation.
+    ///
+    /// Our runtime holds on to pointers and other unsafe stuff,
+    /// wouldn't want to clone *that* in public.
+    ///
+    /// Do not call after [`ProjectBuilder::build`] has been called.
+    /// Before that, it's safe.
     fn clone_private(&self) -> Self {
         Self {
             sprite_order: self.sprite_order.clone(),
@@ -432,6 +459,43 @@ impl Runtime {
             sprite_load_info: self.sprite_load_info.clone(),
             static_strings: self.static_strings.clone(),
             memory: self.memory.clone(),
+            lists: self
+                .lists
+                .iter()
+                .map(|n| unsafe { n.clone_unsafe() })
+                .collect(),
+            lists_ty: self.lists_ty.clone(),
+        }
+    }
+
+    pub fn num_lists(&self) -> usize {
+        self.lists.len()
+    }
+
+    pub fn get_list(&self, id: ListId) -> ScratchList<ScratchObject> {
+        let list = &self.lists[id.0];
+        unsafe {
+            let ty = self.lists_ty[id.0];
+            match ty {
+                VarTypeChecked::Number => {
+                    let list: &ScratchList<f64> = mem::transmute(list);
+                    list.into_iter().map(|n| (*n).into()).collect()
+                }
+                VarTypeChecked::Bool => {
+                    let list: &ScratchList<bool> = mem::transmute(list);
+                    list.into_iter().map(|n| (*n).into()).collect()
+                }
+                VarTypeChecked::String => {
+                    let list: &ScratchList<String> = mem::transmute(list);
+                    list.into_iter()
+                        .map(|n| ScratchObject::String(n.clone().into()))
+                        .collect()
+                }
+                VarTypeChecked::Object => {
+                    let l: &ScratchList<ScratchObject> = mem::transmute(list);
+                    l.clone()
+                }
+            }
         }
     }
 }
