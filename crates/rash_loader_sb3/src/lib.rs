@@ -297,7 +297,7 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             let variable_id = get::variable_field(b)?;
             let variable_ptr = ctx.get_var(variable_id);
 
-            let value = get::number(b, ctx, "VALUE").trace("Block::compile.data_setvariableto")?;
+            let value = get::object(b, ctx, "VALUE").trace("Block::compile.data_setvariableto")?;
 
             Ok(ScratchBlock::VarSet(variable_ptr, value))
         }
@@ -322,29 +322,29 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         "data_changevariableby" => {
             let variable = get::variable_field(b)?;
             let value =
-                get::number(b, ctx, "VALUE").trace("Block::compile.data_changevariableby")?;
+                get::object(b, ctx, "VALUE").trace("Block::compile.data_changevariableby")?;
             Ok(ScratchBlock::VarChange(ctx.get_var(variable), value))
         }
         "motion_gotoxy" => {
-            let x = get::number(b, ctx, "X").trace("Block::compile.motion_gotoxy")?;
-            let y = get::number(b, ctx, "Y").trace("Block::compile.motion_gotoxy")?;
+            let x = get::object(b, ctx, "X").trace("Block::compile.motion_gotoxy")?;
+            let y = get::object(b, ctx, "Y").trace("Block::compile.motion_gotoxy")?;
 
             Ok(ScratchBlock::MotionGoToXY(x, y))
         }
         "motion_setx" => {
-            let n = get::number(b, ctx, "X").trace("Block::compile.motion_setx")?;
+            let n = get::object(b, ctx, "X").trace("Block::compile.motion_setx")?;
             Ok(ScratchBlock::MotionSetX(n))
         }
         "motion_sety" => {
-            let n = get::number(b, ctx, "Y").trace("Block::compile.motion_sety")?;
+            let n = get::object(b, ctx, "Y").trace("Block::compile.motion_sety")?;
             Ok(ScratchBlock::MotionSetY(n))
         }
         "motion_changexby" => {
-            let val = get::number(b, ctx, "DX").trace("Block::compile.motion_changexby")?;
+            let val = get::object(b, ctx, "DX").trace("Block::compile.motion_changexby")?;
             Ok(ScratchBlock::MotionChangeX(val))
         }
         "motion_changeyby" => {
-            let val = get::number(b, ctx, "DY").trace("Block::compile.motion_changeyby")?;
+            let val = get::object(b, ctx, "DY").trace("Block::compile.motion_changeyby")?;
             Ok(ScratchBlock::MotionChangeY(val))
         }
         "motion_xposition" => Ok(ScratchBlock::MotionGetX),
@@ -395,7 +395,7 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             let args: Result<Vec<Input>, Sb3Error> = block
                 .args
                 .iter()
-                .map(|n| get::number(b, ctx, n).trace("Block::compile.procedures_call"))
+                .map(|n| get::object(b, ctx, n).trace("Block::compile.procedures_call"))
                 .collect();
             let args = args?;
 
@@ -410,6 +410,12 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             let list_id = get::list_field(b)?;
             let list_id = ctx.get_list(list_id);
             Ok(ScratchBlock::ListClear(list_id))
+        }
+        "data_addtolist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_addtolist")?;
+            Ok(ScratchBlock::ListPush(list_id, obj))
         }
         _ => {
             println!("Unknown opcode: {}\n{b:#?}\n", b.opcode);

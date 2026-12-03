@@ -10,7 +10,7 @@ use rash_vm::{ScratchBlock, error::Trace};
 pub fn mathop(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
     const F: &str = "op::mathop";
 
-    let num = get::number(b, ctx, "NUM").trace(F)?;
+    let num = get::object(b, ctx, "NUM").trace(F)?;
 
     let operator = get_idx_array(b.fields.operator.as_ref(), 0, "b.fields.OPERATOR").trace(F)?;
     let operator = expect_str(operator, "b.fields.OPERATOR").trace(F)?;
@@ -38,37 +38,37 @@ pub fn mathop(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
 }
 
 pub fn not(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
-    let bool = get::boolean(b, ctx, "OPERAND").trace("op::not")?;
+    let bool = get::object(b, ctx, "OPERAND").trace("op::not")?;
     Ok(ScratchBlock::OpNot(bool))
 }
 
 pub fn and(b: &Block, ctx: &mut CompileContext) -> ScratchBlock {
-    let bool1 = get::number(b, ctx, "OPERAND1").unwrap_or(false.into());
-    let bool2 = get::number(b, ctx, "OPERAND2").unwrap_or(false.into());
+    let bool1 = get::object(b, ctx, "OPERAND1").unwrap_or(false.into());
+    let bool2 = get::object(b, ctx, "OPERAND2").unwrap_or(false.into());
     ScratchBlock::OpAnd(bool1, bool2)
 }
 
 pub fn or(b: &Block, ctx: &mut CompileContext) -> ScratchBlock {
-    let bool1 = get::number(b, ctx, "OPERAND1").unwrap_or(false.into());
-    let bool2 = get::number(b, ctx, "OPERAND2").unwrap_or(false.into());
+    let bool1 = get::object(b, ctx, "OPERAND1").unwrap_or(false.into());
+    let bool2 = get::object(b, ctx, "OPERAND2").unwrap_or(false.into());
     ScratchBlock::OpOr(bool1, bool2)
 }
 
 pub fn cmp(b: &Block, ctx: &mut CompileContext, cmp: Ordering) -> Result<ScratchBlock, Sb3Error> {
     const FN_N: &str = "op::cmp";
-    let num1 = get::number(b, ctx, "OPERAND1").trace(FN_N)?;
-    let num2 = get::number(b, ctx, "OPERAND2").trace(FN_N)?;
+    let num1 = get::object(b, ctx, "OPERAND1").trace(FN_N)?;
+    let num2 = get::object(b, ctx, "OPERAND2").trace(FN_N)?;
     Ok(ScratchBlock::OpCmp(num1, num2, cmp))
 }
 
 pub fn round(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
-    let num = get::number(b, ctx, "NUM").trace("op::round")?;
+    let num = get::object(b, ctx, "NUM").trace("op::round")?;
     Ok(ScratchBlock::OpRound(num))
 }
 
 pub fn modulo(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
-    let num1 = get::number(b, ctx, "NUM1").trace("op::modulo")?;
-    let num2 = get::number(b, ctx, "NUM2").trace("op::modulo")?;
+    let num1 = get::object(b, ctx, "NUM1").trace("op::modulo")?;
+    let num2 = get::object(b, ctx, "NUM2").trace("op::modulo")?;
     Ok(ScratchBlock::OpMod(num1, num2))
 }
 
@@ -85,7 +85,7 @@ pub fn str_contains(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock,
 
 pub fn str_letter_of(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
     let string = get::string(b, ctx, "STRING").trace("op::str_letter_of")?;
-    let index = get::number(b, ctx, "LETTER").trace("op::str_letter_of")?;
+    let index = get::object(b, ctx, "LETTER").trace("op::str_letter_of")?;
     Ok(ScratchBlock::OpStrLetterOf(index, string))
 }
 
@@ -102,25 +102,25 @@ pub fn random(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
 }
 
 pub fn divide(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
-    let num1 = get::number(b, ctx, "NUM1").trace("op::divide")?;
-    let num2 = get::number(b, ctx, "NUM2").trace("op::divide")?;
+    let num1 = get::object(b, ctx, "NUM1").trace("op::divide")?;
+    let num2 = get::object(b, ctx, "NUM2").trace("op::divide")?;
     Ok(ScratchBlock::OpDiv(num1, num2))
 }
 
 pub fn multiply(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
-    let num1 = get::number(b, ctx, "NUM1").trace("op::multiply")?;
-    let num2 = get::number(b, ctx, "NUM2").trace("op::multiply")?;
+    let num1 = get::object(b, ctx, "NUM1").trace("op::multiply")?;
+    let num2 = get::object(b, ctx, "NUM2").trace("op::multiply")?;
     Ok(ScratchBlock::OpMul(num1, num2))
 }
 
 pub fn subtract(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
-    let num1 = get::number(b, ctx, "NUM1").trace("op::subtract")?;
-    let num2 = get::number(b, ctx, "NUM2").trace("op::subtract")?;
+    let num1 = get::object(b, ctx, "NUM1").trace("op::subtract")?;
+    let num2 = get::object(b, ctx, "NUM2").trace("op::subtract")?;
     Ok(ScratchBlock::OpSub(num1, num2))
 }
 
 pub fn add(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
-    let num1 = get::number(b, ctx, "NUM1").trace("op::add")?;
-    let num2 = get::number(b, ctx, "NUM2").trace("op::add")?;
+    let num1 = get::object(b, ctx, "NUM1").trace("op::add")?;
+    let num2 = get::object(b, ctx, "NUM2").trace("op::add")?;
     Ok(ScratchBlock::OpAdd(num1, num2))
 }

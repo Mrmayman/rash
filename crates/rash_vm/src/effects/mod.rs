@@ -620,6 +620,9 @@ impl CheckEffects for ScratchBlock {
             ScratchBlock::ScreenRefresh => Effects::that_yields(),
 
             ScratchBlock::ListClear(list) => Effects::with_list_untyped_write(*list),
+            ScratchBlock::ListPush(list, i) => {
+                Effects::with_list_write(*list, i.expected_type(v, l))
+            }
 
             ScratchBlock::FunctionGetArg(_)
             | ScratchBlock::LooksSetShown(_)

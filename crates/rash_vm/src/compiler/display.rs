@@ -23,6 +23,7 @@ impl ScratchBlock {
             ScratchBlock::VarChange(ptr, input) => format!("{ptr:?} += {}", input.format(0)),
             ScratchBlock::VarRead(ptr) => format!("{ptr:?}"),
             ScratchBlock::ListClear(ptr) => format!("{ptr:?}.clear()"),
+            ScratchBlock::ListPush(ptr, input) => format!("{ptr:?}.push({})", input.format(0)),
             ScratchBlock::LocalsGet(n) => format!("l{n}"),
             ScratchBlock::OpAdd(input, input1) => op_inner("+", input, input1),
             ScratchBlock::OpSub(input, input1) => op_inner("-", input, input1),

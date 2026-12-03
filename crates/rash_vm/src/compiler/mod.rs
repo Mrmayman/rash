@@ -486,7 +486,10 @@ impl<'a> Compiler<'a> {
                 return Some(ScratchValue::Bool(val));
             }
             ScratchBlock::ListClear(l) => {
-                self.list_clear(builder, l);
+                self.list_clear(builder, *l);
+            }
+            ScratchBlock::ListPush(l, i) => {
+                self.list_push(builder, *l, i);
             }
         }
         None

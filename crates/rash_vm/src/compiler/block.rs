@@ -19,6 +19,7 @@ pub enum ScratchBlock {
     /// Meant to be used as the input to other blocks.
     VarRead(Ptr),
     ListClear(ListId),
+    ListPush(ListId, Input),
 
     OpAdd(Input, Input),
     OpSub(Input, Input),
@@ -174,6 +175,7 @@ impl ScratchBlock {
             | ScratchBlock::LooksSetShown(_)
             | ScratchBlock::LocalsWith(_, _)
             | ScratchBlock::ListClear(_)
+            | ScratchBlock::ListPush(_, _)
             | ScratchBlock::LogPrint(_) => None,
         }
     }
@@ -220,6 +222,7 @@ impl ScratchBlock {
             | ScratchBlock::LocalsGet(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::ListClear(_)
+            | ScratchBlock::ListPush(_, _)
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY => false,
 
@@ -302,6 +305,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionChangeY(i)
             | ScratchBlock::MotionSetX(i)
             | ScratchBlock::MotionSetY(i)
+            | ScratchBlock::ListPush(_, i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -424,6 +428,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionChangeY(i)
             | ScratchBlock::MotionSetX(i)
             | ScratchBlock::MotionSetY(i)
+            | ScratchBlock::ListPush(_, i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
