@@ -34,17 +34,10 @@ impl Compiler<'_> {
                             .store_bool(ptr, builder, *num, &mut self.constants);
                     }
                     ScratchObject::String(string) => {
-                        let num = obj.convert_to_number();
-                        if ScratchObject::Number(num).convert_to_string() == *string {
-                            // TODO: This is a very opinionated optimization
-                            // Fast for number-crunching but slow for string handling?
-                            self.vars.store_f64(ptr, builder, num, &mut self.constants);
-                        } else {
-                            let to_drop =
-                                self.vars
-                                    .store_string(ptr, builder, string, &mut self.constants);
-                            self.static_strings.push(to_drop);
-                        }
+                        let to_drop =
+                            self.vars
+                                .store_string(ptr, builder, string, &mut self.constants);
+                        self.static_strings.push(to_drop);
                     }
                 }
             }

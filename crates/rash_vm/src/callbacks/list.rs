@@ -24,7 +24,7 @@ pub unsafe extern "C" fn clear_str(lst: *mut ScratchList<EcoString>) {
 }
 
 pub unsafe extern "C" fn push_obj(lst: *mut ScratchList<ScratchObject>, i1: i64, i2: i64, i3: i64) {
-    let obj = unsafe { std::mem::transmute([i1, i2, i3]) };
+    let obj: ScratchObject = unsafe { std::mem::transmute([i1, i2, i3]) };
     unsafe { &mut *lst }.push(obj);
 }
 
@@ -37,6 +37,6 @@ pub unsafe extern "C" fn push_bool(lst: *mut ScratchList<bool>, i: i64) {
 }
 
 pub unsafe extern "C" fn push_str(lst: *mut ScratchList<EcoString>, s: *mut EcoString) {
-    let s = unsafe { s.read() };
+    let s: EcoString = unsafe { s.read() };
     unsafe { &mut *lst }.push(s);
 }

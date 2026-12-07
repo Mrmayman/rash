@@ -140,10 +140,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
                     .original_lists
                     .extend(sprite.lists.iter().filter_map(|(k, (_, v))| {
                         let p = list_map.get(k)?;
-                        let vals = v
-                            .iter()
-                            .map(|n| Some(get_value(n)?))
-                            .collect::<Option<Vec<_>>>()?;
+                        let vals = v.iter().map(get_value).collect::<Option<Vec<_>>>()?;
                         Some((*p, vals))
                     }));
             } else {

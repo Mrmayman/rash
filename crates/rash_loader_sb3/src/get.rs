@@ -97,7 +97,8 @@ pub fn object(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, 
                 json_id::STRING => {
                     let s = vec.get(1).unwrap().as_str().unwrap();
                     let num = string_to_number(s);
-                    // Load-time optimization
+                    // TODO: This is a very opinionated optimization
+                    // Fast for number-crunching but slow for string handling?
                     if number_to_string(num) == s {
                         num.into()
                     } else {
