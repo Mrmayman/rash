@@ -5,7 +5,7 @@
 //! - Data types of arguments
 //! - Call-site information
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use crate::{
     ListId, ProjectBuilder, Ptr, ScratchBlock, ScratchObject,
@@ -119,7 +119,6 @@ impl ProjectBuilder {
     ) {
         let mut effects_by_block: HashMap<CustomBlockId, Effects> = HashMap::new();
         let mut call_sites: HashMap<CustomBlockId, CallSiteInfo> = HashMap::new();
-        let unknown = &|_| VariableWrite::default();
         let mut first_iteration = true;
 
         // Initial SB3 values act as writes, to be intersected with every
@@ -138,7 +137,9 @@ impl ProjectBuilder {
 
         let mut var_types = HashMap::new();
         let mut list_types = HashMap::new();
-        record_global_types(&initial, &mut var_types, &mut list_types);
+        record_global_types(&initial, &mut var_types, &mut list_types, &mut false);
+
+        let var_unknown = |_| VariableWrite::default();
 
         loop {
             let mut changed = false;
@@ -153,21 +154,23 @@ impl ProjectBuilder {
                     continue;
                 };
 
+                let var_known =
+                    |ptr| VariableWrite::normal(var_types.get(&ptr).copied().unwrap_or_default());
                 let eff = analyze(
                     &script.blocks,
                     &|child| lookup_effects(&effects_by_block, child),
-                    unknown,
+                    if first_iteration {
+                        &var_unknown
+                    } else {
+                        &var_known
+                    },
                     &mut |child, local_effects| {
                         record_call_site(&mut call_sites, child, local_effects);
                     },
                 );
-                record_global_types(&eff, &mut var_types, &mut list_types);
+                record_global_types(&eff, &mut var_types, &mut list_types, &mut changed);
                 if first_iteration {
-                    accessed_vars.extend(eff.reads);
-                    accessed_vars.extend(eff.writes.into_keys());
-                    accessed_lists.extend(eff.list_reads);
-                    accessed_lists.extend(eff.list_writes.into_keys());
-                    accessed_lists.extend(eff.list_untyped_writes);
+                    extend_accessed(accessed_vars, accessed_lists, &eff);
                 }
             }
 
@@ -191,21 +194,19 @@ impl ProjectBuilder {
                         let eff = analyze(
                             &script.blocks,
                             &|_| Effects::unknown(),
-                            unknown,
+                            &var_unknown,
                             &mut |_, _| {},
                         );
-                        record_global_types(&eff, &mut var_types, &mut list_types);
-                        accessed_vars.extend(eff.reads);
-                        accessed_vars.extend(eff.writes.into_keys());
-                        accessed_lists.extend(eff.list_reads);
-                        accessed_lists.extend(eff.list_writes.into_keys());
-                        accessed_lists.extend(eff.list_untyped_writes);
+                        record_global_types(&eff, &mut var_types, &mut list_types, &mut changed);
+                        extend_accessed(accessed_vars, accessed_lists, &eff);
                     }
                     continue;
                 }
 
                 let parent_call_site = previous_call_sites.get(&block_id).cloned();
 
+                let var_known =
+                    |ptr| VariableWrite::normal(var_types.get(&ptr).copied().unwrap_or_default());
                 let effects = analyze(
                     &script.blocks,
                     &|child| lookup_effects(&effects_by_block, child),
@@ -219,7 +220,14 @@ impl ProjectBuilder {
                     &mut |child, local_effects| {
                         let contribution = match parent_call_site.clone() {
                             Some(mut parent) => {
-                                parent.sequence(&local_effects, unknown);
+                                parent.sequence(
+                                    &local_effects,
+                                    if first_iteration {
+                                        &var_unknown
+                                    } else {
+                                        &var_known
+                                    },
+                                );
                                 parent
                             }
                             None => local_effects.clone(),
@@ -227,7 +235,7 @@ impl ProjectBuilder {
                         record_call_site(&mut call_sites, child, contribution);
                     },
                 );
-                record_global_types(&effects, &mut var_types, &mut list_types);
+                record_global_types(&effects, &mut var_types, &mut list_types, &mut changed);
 
                 if effects_by_block
                     .get(&block_id)
@@ -237,11 +245,7 @@ impl ProjectBuilder {
                 }
 
                 if first_iteration {
-                    accessed_vars.extend(effects.reads.iter().copied());
-                    accessed_vars.extend(effects.writes.keys().copied());
-                    accessed_lists.extend(effects.list_reads.iter().copied());
-                    accessed_lists.extend(effects.list_writes.keys().copied());
-                    accessed_lists.extend(effects.list_untyped_writes.iter().copied());
+                    extend_accessed(accessed_vars, accessed_lists, &effects);
                 }
                 effects_by_block.insert(block_id, effects);
                 changed = true;
@@ -274,8 +278,9 @@ impl ProjectBuilder {
         (effects_by_block, call_sites, var_types, list_types)
     }
 
-    /// Inline single-caller, non-recursive blocks. Returns whether anything
-    /// changed; the caller must then rebuild `calls`, since it is stale.
+    /// Inline eligible non-recursive blocks based on caller count and code size.
+    /// Returns whether anything changed; the caller must then rebuild `calls`,
+    /// since it is stale.
     fn inline_functions(&mut self, calls: &CallsAnalyzed) -> bool {
         if crate::config::skip_inline() {
             return false;
@@ -357,6 +362,18 @@ impl ProjectBuilder {
     }
 }
 
+fn extend_accessed(
+    accessed_vars: &mut HashSet<Ptr>,
+    accessed_lists: &mut HashSet<ListId>,
+    effects: &Effects,
+) {
+    accessed_vars.extend(effects.reads.iter().copied());
+    accessed_vars.extend(effects.writes.keys().copied());
+    accessed_lists.extend(effects.list_reads.iter().copied());
+    accessed_lists.extend(effects.list_writes.keys().copied());
+    accessed_lists.extend(effects.list_untyped_writes.iter().copied());
+}
+
 /// All custom blocks called anywhere in `blocks`.
 fn called_blocks<'a>(blocks: impl IntoIterator<Item = &'a ScratchBlock>) -> HashSet<CustomBlockId> {
     let mut called = HashSet::new();
@@ -415,18 +432,38 @@ fn record_global_types(
     effects: &Effects,
     var_types: &mut HashMap<Ptr, VarTypeChecked>,
     list_types: &mut HashMap<ListId, VarTypeChecked>,
+    changed: &mut bool,
 ) {
     for (ptr, write) in &effects.all_writes {
-        var_types
-            .entry(*ptr)
-            .and_modify(|ty| *ty = (*ty).intersect(write.ty))
-            .or_insert(write.ty);
+        match var_types.entry(*ptr) {
+            Entry::Occupied(mut entry) => {
+                let intersected = (*entry.get()).intersect(write.ty);
+                if intersected != *entry.get() {
+                    entry.insert(intersected);
+                    *changed = true;
+                }
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(write.ty);
+                *changed = true;
+            }
+        }
     }
+
     for (list, write) in &effects.list_writes {
-        list_types
-            .entry(*list)
-            .and_modify(|ty| *ty = (*ty).intersect(write.ty))
-            .or_insert(write.ty);
+        match list_types.entry(*list) {
+            Entry::Occupied(mut entry) => {
+                let intersected = (*entry.get()).intersect(write.ty);
+                if intersected != *entry.get() {
+                    entry.insert(intersected);
+                    *changed = true;
+                }
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(write.ty);
+                *changed = true;
+            }
+        }
     }
 }
 
