@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt::Debug, mem, sync::Arc};
+use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
 use cranelift::codegen::CompiledCode;
 use ecow::EcoString;
@@ -258,20 +258,39 @@ impl ProjectBuilder {
         let (l1, l2) = (0..analysis.list_buf_len)
             .into_iter()
             .map(|n| {
-                let l = self
-                    .original_lists
-                    .remove(&ListId(n))
-                    .map(|n| ScratchList::from_iter(n))
-                    .unwrap_or_else(|| ScratchList::<ScratchObject>::new());
-                let ld = ScratchListDummy::from_list(&l);
-                mem::forget(l);
-                // TODO: type checking
-                (VarTypeChecked::Object, ld)
+                let id = ListId(n);
+                let ty = analysis
+                    .list_types
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(VarTypeChecked::Object);
+                let items = self.original_lists.remove(&id).unwrap_or_default();
+                let ld = match ty {
+                    VarTypeChecked::Number => ScratchListDummy::from_objects::<f64>(&items),
+                    VarTypeChecked::Bool => ScratchListDummy::from_objects::<bool>(&items),
+                    VarTypeChecked::String => ScratchListDummy::from_objects::<EcoString>(&items),
+                    VarTypeChecked::Object => {
+                        ScratchListDummy::from_objects::<ScratchObject>(&items)
+                    }
+                };
+                (ty, ld)
             })
             .unzip::<_, _, Vec<_>, Vec<_>>();
 
         self.runtime.lists = l2.into_boxed_slice();
         self.runtime.lists_ty = l1.into_boxed_slice();
+
+        // Global types are safe to assume: they're invariants over a
+        // variable's initial value and every write to it.
+        let global_var_type = |ptr: Ptr| {
+            VariableWrite::normal(
+                analysis
+                    .var_types
+                    .get(&ptr)
+                    .copied()
+                    .unwrap_or(VarTypeChecked::Object),
+            )
+        };
 
         for (sprite_id, script) in &mut self.runtime.scripts.custom_blocks {
             let MaybeCompiled::ToCompile(scr) = &script.script else {
@@ -311,16 +330,8 @@ impl ProjectBuilder {
                         .map_or(Effects::unknown(), |n| n.effects.clone())
                 },
                 &|ptr| {
-                    if let Some(a) = a {
-                        a.call_site
-                            .at_site
-                            .writes
-                            .get(&ptr)
-                            .copied()
-                            .unwrap_or_default()
-                    } else {
-                        VariableWrite::default()
-                    }
+                    a.and_then(|a| a.call_site.at_site.writes.get(&ptr).copied())
+                        .unwrap_or_else(|| global_var_type(ptr))
                 },
                 a.map(|n| n.call_site.arguments.as_slice())
                     .unwrap_or_default(),
@@ -364,9 +375,9 @@ impl ProjectBuilder {
                         .get(&id)
                         .map_or(Effects::unknown(), |n| n.effects.clone())
                 },
-                // You can't safely tell what a variable's type will be
-                // before a green flag is run due to concurrent threads
-                &|_| VariableWrite::default(),
+                // The global type is an invariant, so it holds even across
+                // concurrent threads.
+                &global_var_type,
                 &[],
             );
 
@@ -396,6 +407,23 @@ pub struct Runtime {
     memory: Box<[ScratchObject]>,
     lists: Box<[ScratchListDummy]>,
     lists_ty: Box<[VarTypeChecked]>,
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // The list headers are type-erased; reconstruct each typed list so
+        // its elements and buffer are released.
+        for (list, &ty) in self.lists.iter().zip(self.lists_ty.iter()) {
+            unsafe {
+                match ty {
+                    VarTypeChecked::Number => list.dealloc::<f64>(),
+                    VarTypeChecked::Bool => list.dealloc::<bool>(),
+                    VarTypeChecked::String => list.dealloc::<EcoString>(),
+                    VarTypeChecked::Object => list.dealloc::<ScratchObject>(),
+                }
+            }
+        }
+    }
 }
 
 impl Runtime {
@@ -480,26 +508,11 @@ impl Runtime {
     pub fn get_list(&self, id: ListId) -> ScratchList<ScratchObject> {
         let list = &self.lists[id.0];
         unsafe {
-            let ty = self.lists_ty[id.0];
-            match ty {
-                VarTypeChecked::Number => {
-                    let list: &ScratchList<f64> = mem::transmute(list);
-                    list.into_iter().map(|n| (*n).into()).collect()
-                }
-                VarTypeChecked::Bool => {
-                    let list: &ScratchList<bool> = mem::transmute(list);
-                    list.into_iter().map(|n| (*n).into()).collect()
-                }
-                VarTypeChecked::String => {
-                    let list: &ScratchList<String> = mem::transmute(list);
-                    list.into_iter()
-                        .map(|n| ScratchObject::String(n.clone().into()))
-                        .collect()
-                }
-                VarTypeChecked::Object => {
-                    let l: &ScratchList<ScratchObject> = mem::transmute(list);
-                    l.clone()
-                }
+            match self.lists_ty[id.0] {
+                VarTypeChecked::Number => list.to_objects::<f64>(),
+                VarTypeChecked::Bool => list.to_objects::<bool>(),
+                VarTypeChecked::String => list.to_objects::<EcoString>(),
+                VarTypeChecked::Object => list.to_objects::<ScratchObject>(),
             }
         }
     }

@@ -21,10 +21,8 @@ const C: CustomBlockId = CustomBlockId(2);
 mod args;
 mod flag;
 mod inline;
+mod types;
 
-/// Adjust this helper to the actual custom-block-call variant in
-/// ScratchBlock. Keeping it here means the tests below don't depend
-/// on the exact AST spelling.
 fn call(id: CustomBlockId) -> ScratchBlock {
     ScratchBlock::FunctionCallNoScreenRefresh(id, Vec::new())
 }

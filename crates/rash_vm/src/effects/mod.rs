@@ -60,6 +60,12 @@ impl VarTypeChecked {
             Self::Object => None,
         }
     }
+
+    /// Intersects two types: equal types stay, otherwise `Object`.
+    #[must_use]
+    pub fn intersect(self, other: Self) -> Self {
+        if self == other { self } else { Self::Object }
+    }
 }
 
 impl From<VarType> for VarTypeChecked {
@@ -174,6 +180,10 @@ impl From<VariableSlot> for VariableWrite {
 pub struct Effects {
     pub reads: HashSet<Ptr>,
     pub writes: HashMap<Ptr, VariableWrite>,
+    /// Every variable write seen while building these effects, merged by
+    /// type. Unlike `writes`, earlier writes survive being overwritten, so a
+    /// variable's global type can be inferred.
+    pub all_writes: HashMap<Ptr, VariableWrite>,
 
     pub list_reads: HashSet<ListId>,
     /// Types of the items written to each list
@@ -197,6 +207,7 @@ impl PartialEq for Effects {
             && self.may_not_happen == other.may_not_happen
             && self.reads == other.reads
             && self.writes == other.writes
+            && self.all_writes == other.all_writes
             && self.list_reads == other.list_reads
             && self.list_writes == other.list_writes
             && self.list_untyped_writes == other.list_untyped_writes
@@ -208,6 +219,7 @@ impl Effects {
         Effects {
             reads: HashSet::new(),
             writes: HashMap::new(),
+            all_writes: HashMap::new(),
             list_reads: HashSet::new(),
             list_writes: HashMap::new(),
             list_untyped_writes: HashSet::new(),
@@ -239,6 +251,7 @@ impl Effects {
     pub fn with_write(ptr: Ptr, ty: VariableWrite) -> Self {
         let mut effects = Effects::new();
         effects.writes = HashMap::from([(ptr, ty)]);
+        effects.all_writes = HashMap::from([(ptr, ty)]);
         effects
     }
 
@@ -309,8 +322,15 @@ impl Effects {
         self.list_untyped_writes
             .extend(other.list_untyped_writes.iter().copied());
 
-        // Unlike variables, a list write doesn't replace the previous type,
-        // and a path that doesn't write adds no type. So only divergent
+        // Like list writes: accumulate types instead of replacing them.
+        for (ptr, new_write) in &other.all_writes {
+            self.all_writes
+                .entry(*ptr)
+                .and_modify(|old| *old = old.merge(*new_write))
+                .or_insert(*new_write);
+        }
+
+        // A list write doesn't replace the previous type, so only divergent
         // writes downgrade to `Object`.
         for (list, new_write) in &other.list_writes {
             self.list_writes

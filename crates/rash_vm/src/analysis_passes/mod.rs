@@ -8,8 +8,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    ListId, ProjectBuilder, Ptr, ScratchBlock,
-    effects::{CallSiteInfo, Effects, VariableWrite, analyze},
+    ListId, ProjectBuilder, Ptr, ScratchBlock, ScratchObject,
+    effects::{CallSiteInfo, Effects, VarTypeChecked, VariableWrite, analyze},
     runtime::{CustomBlock, CustomBlockId, MaybeCompiled},
 };
 
@@ -28,6 +28,13 @@ pub struct AnalysisOutput {
     pub custom_blocks: HashMap<CustomBlockId, CustomBlockAnalysis>,
     pub var_buf_len: usize,
     pub list_buf_len: usize,
+    /// Global type of every variable: the intersection of its initial value
+    /// (the SB3 value, or `Number(0.0)` when there is none) and all writes
+    /// to it.
+    pub var_types: HashMap<Ptr, VarTypeChecked>,
+    /// Global type of every list's items: the intersection of its initial
+    /// SB3 values and all writes to it.
+    pub list_types: HashMap<ListId, VarTypeChecked>,
 }
 
 impl std::ops::Index<&CustomBlockId> for AnalysisOutput {
@@ -68,7 +75,7 @@ impl ProjectBuilder {
             let calls = self.collect_custom_block_calls();
             let mut accessed_vars = HashSet::new();
             let mut accessed_lists = HashSet::new();
-            let (effects_by_block, call_sites) = self.analyze_pass(
+            let (effects_by_block, call_sites, var_types, list_types) = self.analyze_pass(
                 &calls.parent_to_child,
                 &mut accessed_vars,
                 &mut accessed_lists,
@@ -90,6 +97,8 @@ impl ProjectBuilder {
                 custom_blocks,
                 var_buf_len,
                 list_buf_len,
+                var_types,
+                list_types,
             };
         }
     }
@@ -105,11 +114,31 @@ impl ProjectBuilder {
     ) -> (
         HashMap<CustomBlockId, Effects>,
         HashMap<CustomBlockId, CallSiteInfo>,
+        HashMap<Ptr, VarTypeChecked>,
+        HashMap<ListId, VarTypeChecked>,
     ) {
         let mut effects_by_block: HashMap<CustomBlockId, Effects> = HashMap::new();
         let mut call_sites: HashMap<CustomBlockId, CallSiteInfo> = HashMap::new();
         let unknown = &|_| VariableWrite::default();
         let mut first_iteration = true;
+
+        // Initial SB3 values act as writes, to be intersected with every
+        // actual write below.
+        let mut initial = Effects::new();
+        initial.all_writes = self
+            .original_values
+            .iter()
+            .map(|(ptr, value)| (*ptr, VariableWrite::normal(value.get_type().into())))
+            .collect();
+        initial.list_writes = self
+            .original_lists
+            .iter()
+            .filter_map(|(list, items)| Some((*list, VariableWrite::normal(items_type(items)?))))
+            .collect();
+
+        let mut var_types = HashMap::new();
+        let mut list_types = HashMap::new();
+        record_global_types(&initial, &mut var_types, &mut list_types);
 
         loop {
             let mut changed = false;
@@ -132,6 +161,7 @@ impl ProjectBuilder {
                         record_call_site(&mut call_sites, child, local_effects);
                     },
                 );
+                record_global_types(&eff, &mut var_types, &mut list_types);
                 if first_iteration {
                     accessed_vars.extend(eff.reads);
                     accessed_vars.extend(eff.writes.into_keys());
@@ -164,6 +194,7 @@ impl ProjectBuilder {
                             unknown,
                             &mut |_, _| {},
                         );
+                        record_global_types(&eff, &mut var_types, &mut list_types);
                         accessed_vars.extend(eff.reads);
                         accessed_vars.extend(eff.writes.into_keys());
                         accessed_lists.extend(eff.list_reads);
@@ -196,6 +227,7 @@ impl ProjectBuilder {
                         record_call_site(&mut call_sites, child, contribution);
                     },
                 );
+                record_global_types(&effects, &mut var_types, &mut list_types);
 
                 if effects_by_block
                     .get(&block_id)
@@ -225,7 +257,21 @@ impl ProjectBuilder {
                 break;
             }
         }
-        (effects_by_block, call_sites)
+
+        // A variable without an SB3 value starts as `Number(0.0)` at runtime.
+        for &ptr in accessed_vars.iter() {
+            if !self.original_values.contains_key(&ptr) {
+                var_types
+                    .entry(ptr)
+                    .and_modify(|ty| *ty = (*ty).intersect(VarTypeChecked::Number))
+                    .or_insert(VarTypeChecked::Number);
+            }
+        }
+        for &list in accessed_lists.iter() {
+            list_types.entry(list).or_insert(VarTypeChecked::Object);
+        }
+
+        (effects_by_block, call_sites, var_types, list_types)
     }
 
     /// Inline single-caller, non-recursive blocks. Returns whether anything
@@ -362,6 +408,34 @@ fn lookup_effects(
         .get(&child)
         .cloned()
         .unwrap_or(Effects::unknown())
+}
+
+/// Intersect every write type in `effects` into the global type maps.
+fn record_global_types(
+    effects: &Effects,
+    var_types: &mut HashMap<Ptr, VarTypeChecked>,
+    list_types: &mut HashMap<ListId, VarTypeChecked>,
+) {
+    for (ptr, write) in &effects.all_writes {
+        var_types
+            .entry(*ptr)
+            .and_modify(|ty| *ty = (*ty).intersect(write.ty))
+            .or_insert(write.ty);
+    }
+    for (list, write) in &effects.list_writes {
+        list_types
+            .entry(*list)
+            .and_modify(|ty| *ty = (*ty).intersect(write.ty))
+            .or_insert(write.ty);
+    }
+}
+
+/// The intersection of the types of all `items`, if there are any.
+fn items_type(items: &[ScratchObject]) -> Option<VarTypeChecked> {
+    items
+        .iter()
+        .map(|item| item.get_type().into())
+        .reduce(VarTypeChecked::intersect)
 }
 
 /// Merge `contribution` into the call site already recorded for `child`

@@ -371,7 +371,7 @@ impl Input {
 
     pub fn expected_type(
         &self,
-        vartype: impl FnMut(Ptr) -> VariableWrite,
+        vartype: impl Fn(Ptr) -> VariableWrite,
         localtype: impl Fn(usize) -> VariableWrite,
     ) -> VariableWrite {
         match self {

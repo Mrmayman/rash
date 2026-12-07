@@ -3,6 +3,8 @@ use std::mem;
 use std::num::NonZero;
 use std::ptr;
 
+use ecow::EcoString;
+
 use crate::ScratchObject;
 use crate::data_types::ScratchCmp;
 
@@ -11,7 +13,59 @@ mod iter;
 const _A: () = {
     assert!(mem::size_of::<ScratchListDummy>() == mem::size_of::<ScratchList<ScratchObject>>());
     assert!(mem::size_of::<ScratchListDummy>() == mem::size_of::<ScratchList<f64>>());
+    assert!(mem::size_of::<ScratchListDummy>() == mem::size_of::<ScratchList<bool>>());
+    assert!(mem::size_of::<ScratchListDummy>() == mem::size_of::<ScratchList<EcoString>>());
 };
+
+/// An element type a [`ScratchList`] can be specialized to.
+///
+/// The typed list helpers are generic over this trait, so a layout-
+/// incompatible type (for example `String` instead of `EcoString`) is a
+/// compile error instead of silent memory corruption.
+pub trait ListElement: Clone + Default {
+    fn from_object(obj: &ScratchObject) -> Self;
+    fn to_object(&self) -> ScratchObject;
+}
+
+impl ListElement for f64 {
+    fn from_object(obj: &ScratchObject) -> Self {
+        obj.convert_to_number()
+    }
+
+    fn to_object(&self) -> ScratchObject {
+        ScratchObject::Number(*self)
+    }
+}
+
+impl ListElement for bool {
+    fn from_object(obj: &ScratchObject) -> Self {
+        obj.convert_to_bool()
+    }
+
+    fn to_object(&self) -> ScratchObject {
+        ScratchObject::Bool(*self)
+    }
+}
+
+impl ListElement for EcoString {
+    fn from_object(obj: &ScratchObject) -> Self {
+        obj.convert_to_string()
+    }
+
+    fn to_object(&self) -> ScratchObject {
+        ScratchObject::String(self.clone())
+    }
+}
+
+impl ListElement for ScratchObject {
+    fn from_object(obj: &ScratchObject) -> Self {
+        obj.clone()
+    }
+
+    fn to_object(&self) -> ScratchObject {
+        self.clone()
+    }
+}
 
 #[repr(C)]
 pub struct ScratchListDummy {
@@ -27,6 +81,38 @@ impl ScratchListDummy {
             len: list.len,
             cap: list.cap.get(),
         }
+    }
+
+    /// Builds a type-erased list of `T` from initial SB3 objects.
+    pub fn from_objects<T: ListElement>(items: &[ScratchObject]) -> Self {
+        let list: ScratchList<T> = items.iter().map(T::from_object).collect();
+        let dummy = Self::from_list(&list);
+        mem::forget(list);
+        dummy
+    }
+
+    /// Reinterprets this list as `ScratchList<T>` and clones its items.
+    ///
+    /// # Safety
+    /// The list must actually have been allocated with element type `T`.
+    pub unsafe fn to_objects<T: ListElement>(&self) -> ScratchList<ScratchObject> {
+        let list = self as *const Self as *const ScratchList<T>;
+        let list = unsafe { &*list };
+        list.into_iter().map(T::to_object).collect()
+    }
+
+    /// Drops the list's elements and frees its buffer.
+    ///
+    /// # Safety
+    /// The buffer must have been allocated as `ScratchList<T>` and must not
+    /// be used afterwards.
+    pub unsafe fn dealloc<T: ListElement>(&self) {
+        let list = ScratchList::<T> {
+            buf: self.ptr as *mut T,
+            len: self.len,
+            cap: NonZero::new(self.cap).unwrap(),
+        };
+        drop(list);
     }
 
     pub unsafe fn clone_unsafe(&self) -> Self {
