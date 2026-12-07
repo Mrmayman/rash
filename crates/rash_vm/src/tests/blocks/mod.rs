@@ -35,8 +35,16 @@ fn str_ops() {
         ScratchBlock::OpStrContains("Hello World".into(), "World".into()).into(),
         ScratchBlock::OpStrContains("Hello World".into(), "world".into()).into(),
         ScratchBlock::OpStrContains("Hello World".into(), "Hi".into()).into(),
-        // real bug btw
-        ScratchBlock::OpStrJoin("".into(), true.into()).into(),
+        ScratchBlock::OpStrJoin("".into(), true.into()).into(), // real bug btw
+        ScratchBlock::OpStrLetterOf(
+            1.0.into(),
+            ScratchBlock::OpStrJoin("💀".into(), "".into()).into(),
+        )
+        .into(),
+        ScratchBlock::OpStrLetterOf((-1.0).into(), "hello".into()).into(),
+        ScratchBlock::OpStrLetterOf((-1.0).into(), "💀".into()).into(),
+        ScratchBlock::OpStrLetterOf(100.0.into(), "hello".into()).into(),
+        ScratchBlock::OpStrLetterOf(100.0.into(), "💀".into()).into(),
     ]));
 
     assert_eq!(memory[4].get_type(), VarType::Number);
@@ -53,14 +61,18 @@ fn str_ops() {
     assert_eq!(memory[6].convert_to_string(), "e");
     assert_eq!(memory[7].convert_to_string(), "");
 
-    // memory[8] isn't valid unicode.
-    // There is no way to test this.
+    // memory[8] isn't valid unicode. There is no way to test this.
     assert_eq!(memory[8].convert_to_string().chars().count(), 1);
 
     assert!(memory[9].convert_to_bool());
     assert!(memory[10].convert_to_bool());
     assert!(!memory[11].convert_to_bool());
     assert_eq!(memory[12].convert_to_string(), "true");
+    assert_eq!(memory[13].convert_to_string().chars().count(), 1);
+    assert_eq!(memory[14].convert_to_string(), "");
+    assert_eq!(memory[15].convert_to_string(), "");
+    assert_eq!(memory[16].convert_to_string(), "");
+    assert_eq!(memory[17].convert_to_string(), "");
 }
 
 #[test]

@@ -45,7 +45,6 @@ fn get_char_at_index(index: f64, string: &str) -> Option<char> {
     if index < 1.0 {
         return None;
     }
-
     let index = index as usize - 1;
 
     // Scratch encodes strings in UTF-16, so we have to convert it.
@@ -60,8 +59,16 @@ fn get_char_at_index(index: f64, string: &str) -> Option<char> {
 
 pub unsafe extern "C" fn letter_ascii(string: *mut EcoString, index: f64, out: *mut EcoString) {
     let string = unsafe { string.read() };
-    let index = index as usize - 1;
-    let output = EcoString::inline(&string[index..index + 1]);
+    let output = if index < 1.0 {
+        EcoString::new()
+    } else {
+        let index = index as usize - 1;
+        if string.len() <= index {
+            EcoString::new()
+        } else {
+            EcoString::inline(&string[index..index + 1])
+        }
+    };
     drop(string);
 
     unsafe {

@@ -94,3 +94,24 @@ fn mixed_list_stays_object() {
         ]
     );
 }
+
+#[test]
+fn specialized_list_becomes_object() {
+    let runtime = build(
+        vec![
+            ScratchBlock::ListPush(L, 1.0.into()),
+            ScratchBlock::ListPush(L, "a".into()),
+        ],
+        vec![1.0.into(), 2.0.into()],
+    );
+
+    assert_eq!(
+        values(&runtime),
+        vec![
+            ScratchObject::Number(1.0),
+            ScratchObject::Number(2.0),
+            ScratchObject::Number(1.0),
+            ScratchObject::String("a".into())
+        ]
+    );
+}
