@@ -38,7 +38,7 @@ fn suite(scripts: Vec<Script>, num_ticks_expected: usize) -> Box<[ScratchObject]
     }
 
     assert_eq!(num_ticks, num_ticks_expected);
-    runtime.memory
+    runtime.get_memory().to_vec().into_boxed_slice()
 }
 
 #[test]

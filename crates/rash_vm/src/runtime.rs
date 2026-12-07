@@ -393,7 +393,7 @@ pub struct Runtime {
 
     pub sprite_load_info: HashMap<SpriteId, SpriteLoadData>,
     static_strings: Vec<EcoString>,
-    pub memory: Box<[ScratchObject]>,
+    memory: Box<[ScratchObject]>,
     lists: Box<[ScratchListDummy]>,
     lists_ty: Box<[VarTypeChecked]>,
 }
@@ -470,6 +470,11 @@ impl Runtime {
 
     pub fn num_lists(&self) -> usize {
         self.lists.len()
+    }
+
+    /// The variable memory slots, in `Ptr` order.
+    pub fn get_memory(&self) -> &[ScratchObject] {
+        &self.memory
     }
 
     pub fn get_list(&self, id: ListId) -> ScratchList<ScratchObject> {

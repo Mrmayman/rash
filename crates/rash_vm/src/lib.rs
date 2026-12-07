@@ -78,21 +78,18 @@ pub use rash_core::*;
 pub use runtime::{ProjectBuilder, Runtime, Script, SpriteBuilder};
 
 pub fn print_memory(vm: &Runtime) {
-    println!(
-        "\n==== VARS (ptr: 0x{:x}) ====",
-        vm.memory.as_ptr() as usize
-    );
+    let memory = vm.get_memory();
+    println!("\n==== VARS (ptr: 0x{:x}) ====", memory.as_ptr() as usize);
 
     // Only print the changed values that aren't zero.
-    let print_until_idx = vm
-        .memory
+    let print_until_idx = memory
         .iter()
         .enumerate()
         .rev()
         .find(|(_, n)| !matches!(**n, ScratchObject::Number(0.0)))
         .map(|(i, _)| i);
     if let Some(print_until_idx) = print_until_idx {
-        for (i, obj) in vm.memory.iter().enumerate().take(print_until_idx + 1) {
+        for (i, obj) in memory.iter().enumerate().take(print_until_idx + 1) {
             println!("var{i}: {obj:?}");
         }
     }

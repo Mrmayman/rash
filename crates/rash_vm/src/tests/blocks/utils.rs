@@ -40,5 +40,5 @@ pub fn run_code<'a>(code: Vec<ScratchBlock>) -> Box<[ScratchObject]> {
     if std::env::var("RASH_PRINT_MEMORY").is_ok() {
         print_memory(&vm);
     }
-    vm.memory
+    vm.get_memory().to_vec().into_boxed_slice()
 }
