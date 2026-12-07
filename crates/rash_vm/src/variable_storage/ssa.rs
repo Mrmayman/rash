@@ -12,7 +12,7 @@ use crate::{
     Ptr, ScratchObject,
     constant_set::ConstantMap,
     data_types::{ID_BOOL, ID_NUMBER, ID_STRING},
-    effects::{Effects, VarTypeChecked, VariableWrite},
+    effects::{Effects, SkipFlags, VarTypeChecked, VariableWrite},
     input_primitives::{CompObj, CompStr, ScratchValue},
     variable_storage::VariableSlot,
 };
@@ -77,13 +77,7 @@ impl SsaVarStore {
                 }
             };
 
-            variable_vals.insert(
-                var,
-                VariableSlot {
-                    val,
-                    skip_nan: external_env.skip_nan,
-                },
-            );
+            variable_vals.insert(var, VariableSlot::new(val, external_env.skip));
         }
 
         Self { variable_vals }
@@ -199,24 +193,27 @@ impl super::VarStore for SsaVarStore {
                 let i2 = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
                 let i3 = builder.ins().load(I64, MemFlagsData::new(), ptr, 16);
 
-                *val = VariableSlot::normal(ScratchValue::Object(CompObj([i1, i2, i3])));
+                *val = VariableSlot::new(
+                    ScratchValue::Object(CompObj([i1, i2, i3])),
+                    SkipFlags::empty(),
+                );
                 continue;
             }
             let Some(write) = write else { continue };
             match write.ty {
                 VarTypeChecked::Number => {
                     let i2 = builder.ins().load(F64, MemFlagsData::new(), ptr, 8);
-                    *val = VariableSlot::normal(ScratchValue::Num(i2));
+                    *val = VariableSlot::new(ScratchValue::Num(i2), write.skip);
                 }
                 VarTypeChecked::Bool => {
                     let raw = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
                     let i2 = builder.ins().band_imm_u(raw, 0xff); // Fixes a UB issue (garbage data)
-                    *val = VariableSlot::normal(ScratchValue::Bool(i2));
+                    *val = VariableSlot::new(ScratchValue::Bool(i2), write.skip);
                 }
                 VarTypeChecked::String => {
                     let i2 = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
                     let i3 = builder.ins().load(I64, MemFlagsData::new(), ptr, 16);
-                    *val = VariableSlot::normal(ScratchValue::String(CompStr([i2, i3])));
+                    *val = VariableSlot::new(ScratchValue::String(CompStr([i2, i3])), write.skip);
                 }
                 VarTypeChecked::Object => unreachable!(),
             }

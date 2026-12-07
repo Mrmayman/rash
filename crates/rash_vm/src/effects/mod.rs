@@ -9,7 +9,7 @@ use cranelift::{
 };
 
 use crate::{
-    Input, ListId, Ptr, ScratchBlock,
+    Input, ListId, Ptr, ScratchBlock, ScratchObject,
     data_types::{ID_BOOL, ID_NUMBER, ID_STRING},
     input_primitives::{CompObj, CompStr, ScratchValue},
     runtime::CustomBlockId,
@@ -105,41 +105,62 @@ pub enum VarType {
     String,
 }
 
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct SkipFlags: u8 {
+        const NAN = 1;
+        const UTF16 = 1 << 1;
+    }
+}
+
+impl SkipFlags {
+    pub fn new(skip_nan: bool, skip_utf16: bool) -> Self {
+        let mut flags = SkipFlags::empty();
+        if skip_nan {
+            flags |= SkipFlags::NAN;
+        }
+        if skip_utf16 {
+            flags |= SkipFlags::UTF16;
+        }
+        flags
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VariableWrite {
     pub ty: VarTypeChecked,
-    pub skip_nan: bool,
+    pub skip: SkipFlags,
     pub direct: bool,
 }
 
 impl Default for VariableWrite {
     fn default() -> Self {
-        Self::normal(VarTypeChecked::Object)
+        Self::new(VarTypeChecked::Object, SkipFlags::empty())
     }
 }
 
 impl VariableWrite {
-    pub fn normal(ty: VarTypeChecked) -> Self {
+    pub fn new(ty: VarTypeChecked, skip: SkipFlags) -> Self {
         Self {
             ty,
-            skip_nan: false,
+            skip,
             direct: true,
         }
     }
 
-    pub fn skip_nan(ty: VarTypeChecked) -> Self {
-        Self {
-            ty,
-            skip_nan: true,
-            direct: true,
-        }
+    pub fn new_no_skip(ty: VarTypeChecked) -> Self {
+        Self::new(ty, SkipFlags::empty())
+    }
+
+    pub fn new_from_object(obj: &ScratchObject) -> Self {
+        Self::new(obj.get_type().into(), obj.get_skip())
     }
 
     pub fn merge(self, other: Self) -> Self {
         if self.ty == other.ty {
             Self {
                 ty: self.ty,
-                skip_nan: self.skip_nan && other.skip_nan,
+                skip: self.skip & other.skip,
                 direct: self.direct || other.direct,
             }
         } else {
@@ -170,7 +191,7 @@ impl From<VariableSlot> for VariableWrite {
         };
         Self {
             ty,
-            skip_nan: val.skip_nan,
+            skip: val.skip,
             direct: true,
         }
     }
@@ -416,11 +437,11 @@ impl Effects {
                 continue;
             }
 
-            let skip_nan = ty.skip_nan && original.skip_nan;
+            let skip = ty.skip & original.skip;
             let ty = if original.ty == ty.ty {
                 VariableWrite {
                     ty: ty.ty,
-                    skip_nan,
+                    skip,
                     direct: original.direct,
                 }
             } else {
@@ -431,23 +452,11 @@ impl Effects {
             match ty.ty {
                 VarTypeChecked::Number => {
                     let value = fzero.unwrap_or_else(|| builder.append_block_param(block, F64));
-                    param_values.push((
-                        *ptr,
-                        VariableSlot {
-                            val: ScratchValue::Num(value),
-                            skip_nan,
-                        },
-                    ));
+                    param_values.push((*ptr, VariableSlot::new(ScratchValue::Num(value), skip)));
                 }
                 VarTypeChecked::Bool => {
                     let value = izero.unwrap_or_else(|| builder.append_block_param(block, I64));
-                    param_values.push((
-                        *ptr,
-                        VariableSlot {
-                            val: ScratchValue::Bool(value),
-                            skip_nan,
-                        },
-                    ));
+                    param_values.push((*ptr, VariableSlot::new(ScratchValue::Bool(value), skip)));
                 }
                 VarTypeChecked::String => {
                     let string = [
@@ -456,10 +465,7 @@ impl Effects {
                     ];
                     param_values.push((
                         *ptr,
-                        VariableSlot {
-                            val: ScratchValue::String(CompStr(string)),
-                            skip_nan,
-                        },
+                        VariableSlot::new(ScratchValue::String(CompStr(string)), skip),
                     ));
                 }
                 VarTypeChecked::Object => {
@@ -470,10 +476,7 @@ impl Effects {
                     ];
                     param_values.push((
                         *ptr,
-                        VariableSlot {
-                            val: ScratchValue::Object(CompObj(obj)),
-                            skip_nan,
-                        },
+                        VariableSlot::new(ScratchValue::Object(CompObj(obj)), skip),
                     ));
                 }
             }
@@ -497,6 +500,7 @@ pub trait CheckEffects {
         local_ty: &dyn Fn(usize) -> VariableWrite,
         throw_early_ret: &mut dyn FnMut(Effects),
         throw_call_func: &mut dyn FnMut(CustomBlockId, CallSiteInfo),
+        args_list: &dyn Fn(usize) -> VariableWrite,
     ) -> Effects;
 }
 
@@ -508,21 +512,19 @@ impl CheckEffects for ScratchBlock {
         l: &dyn Fn(usize) -> VariableWrite,
         e: &mut dyn FnMut(Effects),
         f: &mut dyn FnMut(CustomBlockId, CallSiteInfo),
+        args: &dyn Fn(usize) -> VariableWrite,
     ) -> Effects {
         match self {
-            ScratchBlock::VarSet(ptr, input) => input
-                .effects(c, v, l, e, f)
-                .then(&Effects::with_write(*ptr, input.expected_type(v, l)), v),
+            ScratchBlock::VarSet(ptr, input) => input.effects(c, v, l, e, f, args).then(
+                &Effects::with_write(*ptr, input.expected_type(&v, &l, &args)),
+                v,
+            ),
             ScratchBlock::VarChange(ptr, input) => {
                 let increment = Effects::with_write(
                     *ptr,
-                    VariableWrite {
-                        ty: VarTypeChecked::Number,
-                        skip_nan: true,
-                        direct: true,
-                    },
+                    VariableWrite::new(VarTypeChecked::Number, SkipFlags::NAN),
                 );
-                input.effects(c, v, l, e, f).then(&increment, v)
+                input.effects(c, v, l, e, f, args).then(&increment, v)
             }
             ScratchBlock::VarRead(ptr) => Effects::with_read(*ptr),
             ScratchBlock::MotionGoToXY(a, b)
@@ -537,9 +539,9 @@ impl CheckEffects for ScratchBlock {
             | ScratchBlock::OpStrContains(a, b)
             | ScratchBlock::OpAnd(a, b)
             | ScratchBlock::OpCmp(a, b, _)
-            | ScratchBlock::OpOr(a, b) => {
-                a.effects(c, v, l, e, f).then(&b.effects(c, v, l, e, f), v)
-            }
+            | ScratchBlock::OpOr(a, b) => a
+                .effects(c, v, l, e, f, args)
+                .then(&b.effects(c, v, l, e, f, args), v),
 
             ScratchBlock::MotionChangeX(input)
             | ScratchBlock::MotionChangeY(input)
@@ -562,14 +564,14 @@ impl CheckEffects for ScratchBlock {
             | ScratchBlock::OpTan(input)
             | ScratchBlock::OpAsin(input)
             | ScratchBlock::OpAcos(input)
-            | ScratchBlock::OpAtan(input) => input.effects(c, v, l, e, f),
+            | ScratchBlock::OpAtan(input) => input.effects(c, v, l, e, f, args),
 
             ScratchBlock::ControlRepeatUntil(input, blocks)
             | ScratchBlock::ControlRepeat(input, blocks)
             | ScratchBlock::ControlIf(input, blocks) => {
                 let mut final_effects = input
-                    .effects(c, v, l, e, f)
-                    .then(&blocks.effects(c, v, l, e, f), v);
+                    .effects(c, v, l, e, f, args)
+                    .then(&blocks.effects(c, v, l, e, f, args), v);
                 // Setting input.effects to may_not_happen is fine,
                 // since input would be read-only and this only affects writes
                 final_effects.may_not_happen = true;
@@ -578,7 +580,7 @@ impl CheckEffects for ScratchBlock {
             ScratchBlock::LocalsWith(inputs, blocks) => {
                 let mut input_effects: Option<Effects> = None;
                 for i in inputs {
-                    let e = i.effects(c, v, l, e, f);
+                    let e = i.effects(c, v, l, e, f, args);
                     if let Some(eff) = &mut input_effects {
                         eff.sequence(&e, v);
                     } else {
@@ -593,23 +595,24 @@ impl CheckEffects for ScratchBlock {
                         &|loc| {
                             inputs
                                 .get(loc)
-                                .map(|n| n.expected_type(v, l))
+                                .map(|n| n.expected_type(&v, &l, &args))
                                 .unwrap_or_default()
                         },
                         e,
                         f,
+                        args,
                     ),
                     v,
                 )
             }
             ScratchBlock::ControlForever(blocks) => {
                 // It's guaranteed to run at least once
-                blocks.effects(c, v, l, e, f)
+                blocks.effects(c, v, l, e, f, args)
             }
             ScratchBlock::ControlIfElse(input, b1, b2) => {
-                let b1 = b1.effects(c, v, l, e, f);
-                let b2 = b2.effects(c, v, l, e, f);
-                input.effects(c, v, l, e, f).then(&b1.or(&b2, v), v)
+                let b1 = b1.effects(c, v, l, e, f, args);
+                let b2 = b2.effects(c, v, l, e, f, args);
+                input.effects(c, v, l, e, f, args).then(&b1.or(&b2, v), v)
             }
 
             ScratchBlock::ControlStopThisScript => {
@@ -618,30 +621,38 @@ impl CheckEffects for ScratchBlock {
                 Effects::new()
             }
 
-            ScratchBlock::FunctionCallNoScreenRefresh(id, args) => {
+            ScratchBlock::FunctionCallNoScreenRefresh(id, call_args) => {
                 let call_site = CallSiteInfo {
                     at_site: Effects::new(),
-                    arguments: args.iter().map(|arg| arg.expected_type(v, l)).collect(),
+                    arguments: call_args
+                        .iter()
+                        .map(|arg| arg.expected_type(&v, &l, &args))
+                        .collect(),
                 };
                 f(*id, call_site);
                 let mut code_eff = c(*id);
                 code_eff.set_direct(false);
-                args.effects(c, v, l, e, f).then(&code_eff, v)
+                call_args.effects(c, v, l, e, f, args).then(&code_eff, v)
             }
             // Screen refresh blocks could yield
-            ScratchBlock::FunctionCallScreenRefresh(id, args) => {
+            ScratchBlock::FunctionCallScreenRefresh(id, call_args) => {
                 let call_site = CallSiteInfo {
                     at_site: Effects::new(),
-                    arguments: args.iter().map(|arg| arg.expected_type(v, l)).collect(),
+                    arguments: call_args
+                        .iter()
+                        .map(|arg| arg.expected_type(&v, &l, &args))
+                        .collect(),
                 };
                 f(*id, call_site);
-                args.effects(c, v, l, e, f).then(&Effects::that_yields(), v)
+                call_args
+                    .effects(c, v, l, e, f, args)
+                    .then(&Effects::that_yields(), v)
             }
             ScratchBlock::ScreenRefresh => Effects::that_yields(),
 
             ScratchBlock::ListClear(list) => Effects::with_list_untyped_write(*list),
             ScratchBlock::ListPush(list, i) => {
-                Effects::with_list_write(*list, i.expected_type(v, l))
+                Effects::with_list_write(*list, i.expected_type(&v, &l, &args))
             }
 
             ScratchBlock::FunctionGetArg(_)
@@ -663,8 +674,9 @@ impl<T: CheckEffects> CheckEffects for Vec<T> {
         l: &dyn Fn(usize) -> VariableWrite,
         e: &mut dyn FnMut(Effects),
         f: &mut dyn FnMut(CustomBlockId, CallSiteInfo),
+        args: &dyn Fn(usize) -> VariableWrite,
     ) -> Effects {
-        self.as_slice().effects(c, v, l, e, f)
+        self.as_slice().effects(c, v, l, e, f, args)
     }
 }
 
@@ -676,6 +688,7 @@ impl<T: CheckEffects> CheckEffects for &[T] {
         l: &dyn Fn(usize) -> VariableWrite,
         e: &mut dyn FnMut(Effects),
         f: &mut dyn FnMut(CustomBlockId, CallSiteInfo),
+        args: &dyn Fn(usize) -> VariableWrite,
     ) -> Effects {
         let mut effects = Effects::new();
         for item in *self {
@@ -702,6 +715,7 @@ impl<T: CheckEffects> CheckEffects for &[T] {
                         },
                     );
                 },
+                args,
             );
             effects.sequence(&other, var_ty);
         }
@@ -721,9 +735,10 @@ impl CheckEffects for Input {
         l: &dyn Fn(usize) -> VariableWrite,
         e: &mut dyn FnMut(Effects),
         f: &mut dyn FnMut(CustomBlockId, CallSiteInfo),
+        args: &dyn Fn(usize) -> VariableWrite,
     ) -> Effects {
         match self {
-            Input::Block(block) => block.effects(c, v, l, e, f),
+            Input::Block(block) => block.effects(c, v, l, e, f, args),
             Input::Obj(_) => Effects::new(),
         }
     }
@@ -734,6 +749,7 @@ pub fn analyze(
     block_eff: &impl Fn(CustomBlockId) -> Effects,
     var_ty: &dyn Fn(Ptr) -> VariableWrite,
     throw_call_func: &mut dyn FnMut(CustomBlockId, CallSiteInfo),
+    args: &dyn Fn(usize) -> VariableWrite,
 ) -> Effects {
     let mut other_eff: Option<Effects> = None;
     let mut effects = code.effects(
@@ -748,6 +764,7 @@ pub fn analyze(
             }
         },
         throw_call_func,
+        args,
     );
     if let Some(other_eff) = other_eff {
         effects.merge(&other_eff, var_ty);

@@ -34,7 +34,11 @@ impl Compiler<'_> {
             .map(|n| {
                 (
                     n.get_object(self, builder),
-                    n.expected_type(|n| self.vars.get_type(n), |n| self.get_local_type(n)),
+                    n.expected_type(
+                        &|n| self.vars.get_type(n),
+                        &|n| self.get_local_type(n),
+                        &|i| self.args_list[i].into(),
+                    ),
                 )
             })
             .collect();

@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use crate::{
     Input, Ptr,
-    effects::{VarTypeChecked, VariableWrite},
+    effects::{SkipFlags, VarTypeChecked, VariableWrite},
     input_primitives::ListId,
     runtime::CustomBlockId,
 };
@@ -114,8 +114,9 @@ impl ScratchBlock {
     #[must_use]
     pub fn return_type(
         &self,
-        mut vartype: impl FnMut(Ptr) -> VariableWrite,
-        localtype: impl Fn(usize) -> VariableWrite,
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite,
+        localtype: &impl Fn(usize) -> VariableWrite,
+        args_list: &impl Fn(usize) -> VariableWrite,
     ) -> Option<VariableWrite> {
         match self {
             ScratchBlock::VarRead(ptr) => Some(vartype(*ptr)),
@@ -127,8 +128,8 @@ impl ScratchBlock {
             | ScratchBlock::OpLog(_)
             | ScratchBlock::OpAsin(_)
             | ScratchBlock::OpAcos(_)
-            | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::normal(VarTypeChecked::Number)),
-            ScratchBlock::FunctionGetArg(_) => Some(VariableWrite::normal(VarTypeChecked::Object)),
+            | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::new_no_skip(VarTypeChecked::Number)),
+            ScratchBlock::FunctionGetArg(n) => Some(args_list(*n)),
 
             ScratchBlock::OpAdd(_, _)
             | ScratchBlock::OpSub(_, _)
@@ -146,16 +147,26 @@ impl ScratchBlock {
             | ScratchBlock::OpExp(_)
             | ScratchBlock::OpExp10(_)
             | ScratchBlock::OpAtan(_)
-            | ScratchBlock::OpStrLen(_) => Some(VariableWrite::skip_nan(VarTypeChecked::Number)),
-            ScratchBlock::OpStrLetterOf(_, _) | ScratchBlock::OpStrJoin(_, _) => {
-                Some(VariableWrite::normal(VarTypeChecked::String))
+            | ScratchBlock::OpStrLen(_) => {
+                Some(VariableWrite::new(VarTypeChecked::Number, SkipFlags::NAN))
             }
+            ScratchBlock::OpStrLetterOf(_, s) => Some(VariableWrite::new(
+                VarTypeChecked::String,
+                s.get_skip(vartype, localtype, args_list),
+            )),
+            ScratchBlock::OpStrJoin(a, b) => Some(VariableWrite::new(
+                VarTypeChecked::String,
+                a.get_skip(vartype, localtype, args_list)
+                    & b.get_skip(vartype, localtype, args_list),
+            )),
             ScratchBlock::OpAnd(_, _)
             | ScratchBlock::OpNot(_)
             | ScratchBlock::OpOr(_, _)
             | ScratchBlock::OpStrContains(_, _)
             | ScratchBlock::SensingMouseDown
-            | ScratchBlock::OpCmp(_, _, _) => Some(VariableWrite::normal(VarTypeChecked::Bool)),
+            | ScratchBlock::OpCmp(_, _, _) => {
+                Some(VariableWrite::new_no_skip(VarTypeChecked::Bool))
+            }
             ScratchBlock::VarSet(_, _)
             | ScratchBlock::VarChange(_, _)
             | ScratchBlock::ControlIf(_, _)

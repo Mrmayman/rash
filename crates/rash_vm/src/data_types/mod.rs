@@ -17,7 +17,7 @@ use std::cmp::Ordering;
 use colored::Colorize;
 use ecow::{EcoString, eco_format, string::ToEcoString};
 
-use crate::effects::VarType;
+use crate::effects::{SkipFlags, VarType};
 
 #[cfg(test)]
 mod tests;
@@ -115,6 +115,21 @@ impl ScratchObject {
             ScratchObject::String(_) => VarType::String,
             ScratchObject::Bool(_) => VarType::Bool,
         }
+    }
+
+    #[must_use]
+    pub fn get_skip(&self) -> SkipFlags {
+        let sn = if !self.convert_to_number().is_nan() {
+            SkipFlags::NAN
+        } else {
+            SkipFlags::empty()
+        };
+        let su = if self.skip_utf16() {
+            SkipFlags::UTF16
+        } else {
+            SkipFlags::empty()
+        };
+        su | sn
     }
 
     /// Gets a number from a `ScratchObject` using implicit convertion.
@@ -219,6 +234,15 @@ impl ScratchObject {
             ScratchObject::String(s) => s.clone(),
             ScratchObject::Bool(true) => "true".into(),
             ScratchObject::Bool(false) => "false".into(),
+        }
+    }
+
+    #[must_use]
+    pub fn skip_utf16(&self) -> bool {
+        if let ScratchObject::String(s) = self {
+            s.is_ascii()
+        } else {
+            true
         }
     }
 }

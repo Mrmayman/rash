@@ -259,13 +259,9 @@ impl ProjectBuilder {
             .into_iter()
             .map(|n| {
                 let id = ListId(n);
-                let ty = analysis
-                    .list_types
-                    .get(&id)
-                    .copied()
-                    .unwrap_or(VarTypeChecked::Object);
+                let ty = analysis.list_types.get(&id).copied().unwrap_or_default();
                 let items = self.original_lists.remove(&id).unwrap_or_default();
-                let ld = match ty {
+                let ld = match ty.ty {
                     VarTypeChecked::Number => ScratchListDummy::from_objects::<f64>(&items),
                     VarTypeChecked::Bool => ScratchListDummy::from_objects::<bool>(&items),
                     VarTypeChecked::String => ScratchListDummy::from_objects::<EcoString>(&items),
@@ -282,15 +278,7 @@ impl ProjectBuilder {
 
         // Global types are safe to assume: they're invariants over a
         // variable's initial value and every write to it.
-        let global_var_type = |ptr: Ptr| {
-            VariableWrite::normal(
-                analysis
-                    .var_types
-                    .get(&ptr)
-                    .copied()
-                    .unwrap_or(VarTypeChecked::Object),
-            )
-        };
+        let global_var_type = |ptr: Ptr| analysis.var_types.get(&ptr).copied().unwrap_or_default();
 
         for (sprite_id, script) in &mut self.runtime.scripts.custom_blocks {
             let MaybeCompiled::ToCompile(scr) = &script.script else {
@@ -406,7 +394,7 @@ pub struct Runtime {
     static_strings: Vec<EcoString>,
     memory: Box<[ScratchObject]>,
     lists: Box<[ScratchListDummy]>,
-    lists_ty: Box<[VarTypeChecked]>,
+    lists_ty: Box<[VariableWrite]>,
 }
 
 impl Drop for Runtime {
@@ -415,7 +403,7 @@ impl Drop for Runtime {
         // its elements and buffer are released.
         for (list, &ty) in self.lists.iter().zip(self.lists_ty.iter()) {
             unsafe {
-                match ty {
+                match ty.ty {
                     VarTypeChecked::Number => list.dealloc::<f64>(),
                     VarTypeChecked::Bool => list.dealloc::<bool>(),
                     VarTypeChecked::String => list.dealloc::<EcoString>(),
@@ -508,7 +496,7 @@ impl Runtime {
     pub fn get_list(&self, id: ListId) -> ScratchList<ScratchObject> {
         let list = &self.lists[id.0];
         unsafe {
-            match self.lists_ty[id.0] {
+            match self.lists_ty[id.0].ty {
                 VarTypeChecked::Number => list.to_objects::<f64>(),
                 VarTypeChecked::Bool => list.to_objects::<bool>(),
                 VarTypeChecked::String => list.to_objects::<EcoString>(),

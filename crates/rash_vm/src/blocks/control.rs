@@ -174,6 +174,7 @@ impl Compiler<'_> {
             &|n| self.get_local_type(n),
             &mut |_| {}, // We don't care if it returns early
             &mut |_, _| {},
+            &|i| self.args_list[i].into(),
         )
     }
 
@@ -398,6 +399,7 @@ impl Compiler<'_> {
             &|n| self.get_local_type(n),
             &mut |_| {},
             &mut |_, _| {},
+            &|i| self.args_list[i].into(),
         )
     }
 
@@ -497,10 +499,10 @@ impl Compiler<'_> {
             .map(|n| {
                 (
                     n.get_value(self, builder),
-                    !n.could_be_nan(
-                        |n| self.vars.get_type(n),
-                        |n| self.get_local_type(n),
-                        &self.args_list,
+                    n.get_skip(
+                        &mut |n| self.vars.get_type(n),
+                        &|n| self.get_local_type(n),
+                        &|i| self.args_list[i].into(),
                     ),
                 )
             })

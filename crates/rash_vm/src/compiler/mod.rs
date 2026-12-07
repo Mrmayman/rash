@@ -24,11 +24,11 @@ use crate::{
     compiler::lists::ListManager,
     constant_set::ConstantMap,
     data_types::ScratchObject,
-    effects::{Effects, VariableWrite, analyze},
+    effects::{Effects, SkipFlags, VariableWrite, analyze},
     input_primitives::{CompObj, CompStr, Ptr, RtStr, ScratchValue},
     jit_func::JitArgs,
     runtime::CustomBlockId,
-    variable_storage::{GenericVarStore, SsaVarStore, VarStore},
+    variable_storage::{GenericVarStore, SsaVarStore, VarStore, VariableSlot},
 };
 use rash_core::SpriteId;
 
@@ -37,14 +37,8 @@ pub mod lists;
 pub use block::ScratchBlock;
 mod display;
 
-#[derive(Debug, Clone, Copy)]
-pub struct FunctionArg {
-    pub val: ScratchValue,
-    pub skip_nan: bool,
-}
-
 pub struct Compiler<'compiler> {
-    pub args_list: Vec<FunctionArg>,
+    pub args_list: Vec<VariableSlot>,
     pub break_counter: usize,
     pub break_points: Vec<Block>,
     pub memory: &'compiler [ScratchObject],
@@ -55,7 +49,7 @@ pub struct Compiler<'compiler> {
 
     /// See [`Compiler::vars_to_avoid_clobbering`] for more info.
     pub clobber_stack: HashSet<Ptr>,
-    pub locals_stack: Vec<Vec<(ScratchValue, bool)>>,
+    pub locals_stack: Vec<Vec<(ScratchValue, SkipFlags)>>,
     /// Before:
     ///
     /// ```txt
@@ -119,7 +113,7 @@ impl<'a> Compiler<'a> {
         code: &[ScratchBlock],
         memory: &'a [ScratchObject],
         jit_args: JitArgs,
-        args_list: Vec<FunctionArg>,
+        args_list: Vec<VariableSlot>,
         sprite_id: SpriteId,
         is_inherently_pausable: bool,
         temp_slot4: (Value, StackSlot),
@@ -142,6 +136,7 @@ impl<'a> Compiler<'a> {
             &custom_block_effects,
             types_from_callsite,
             &mut |_, _| {},
+            &|n| args_list[n].into(),
         );
 
         let vars: Box<dyn VarStore> = if effects.is_unknown {
@@ -539,9 +534,9 @@ impl<'a> Compiler<'a> {
         self.locals_stack
             .last()
             .and_then(|locals| locals.get(n))
-            .map(|(v, skip_nan)| VariableWrite {
+            .map(|(v, skip)| VariableWrite {
                 ty: (*v).into(),
-                skip_nan: *skip_nan,
+                skip: *skip,
                 direct: true,
             })
             .unwrap_or_default()

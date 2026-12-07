@@ -68,10 +68,7 @@ impl VarStore for GenericVarStore {
                 load_val(I64, 16),
             ])),
         };
-        VariableSlot {
-            val,
-            skip_nan: variable.skip_nan,
-        }
+        VariableSlot::new(val, variable.skip)
     }
 
     fn store(

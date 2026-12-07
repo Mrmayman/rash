@@ -9,10 +9,10 @@ use ecow::EcoString;
 
 use crate::{
     callbacks,
-    compiler::{Compiler, FunctionArg, ScratchBlock},
+    compiler::{Compiler, ScratchBlock},
     constant_set::ConstantMap,
     data_types::{ID_BOOL, ID_NUMBER, ID_STRING, ScratchObject},
-    effects::{VarTypeChecked, VariableWrite},
+    effects::{SkipFlags, VarTypeChecked, VariableWrite},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -125,23 +125,51 @@ impl From<Ptr> for Input {
 }
 
 impl Input {
+    pub(crate) fn get_skip(
+        &self,
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite,
+        localtype: &impl Fn(usize) -> VariableWrite,
+        args_list: &impl Fn(usize) -> VariableWrite,
+    ) -> SkipFlags {
+        let skip_nan = !self.could_be_nan(vartype, localtype, args_list);
+        let skip_utf16 = !self.could_be_utf16(vartype, localtype, args_list);
+        SkipFlags::new(skip_nan, skip_utf16)
+    }
+
     pub(crate) fn could_be_nan(
         &self,
-        vartype: impl FnMut(Ptr) -> VariableWrite,
-        localtype: impl Fn(usize) -> VariableWrite,
-        args_list: &[FunctionArg],
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite,
+        localtype: &impl Fn(usize) -> VariableWrite,
+        args_list: &impl Fn(usize) -> VariableWrite,
     ) -> bool {
         match self {
             Input::Obj(obj) => obj.convert_to_number().is_nan(),
             Input::Block(block) => {
-                if let ScratchBlock::FunctionGetArg(idx) = **block
-                    && let Some(arg) = args_list.get(idx)
-                {
-                    return !arg.skip_nan;
+                if let ScratchBlock::FunctionGetArg(idx) = **block {
+                    return !args_list(idx).skip.contains(SkipFlags::NAN);
                 }
                 block
-                    .return_type(vartype, localtype)
-                    .is_none_or(|n| !n.skip_nan)
+                    .return_type(vartype, localtype, args_list)
+                    .is_none_or(|n| !n.skip.contains(SkipFlags::NAN))
+            }
+        }
+    }
+
+    pub(crate) fn could_be_utf16(
+        &self,
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite,
+        localtype: &impl Fn(usize) -> VariableWrite,
+        args_list: &impl Fn(usize) -> VariableWrite,
+    ) -> bool {
+        match self {
+            Input::Obj(obj) => !obj.skip_utf16(),
+            Input::Block(block) => {
+                if let ScratchBlock::FunctionGetArg(idx) = **block {
+                    return !args_list(idx).skip.contains(SkipFlags::UTF16);
+                }
+                block
+                    .return_type(vartype, localtype, args_list)
+                    .is_none_or(|n| !n.skip.contains(SkipFlags::UTF16))
             }
         }
     }
@@ -225,9 +253,9 @@ impl Input {
     ) {
         if !crate::config::fast_nan()
             && self.could_be_nan(
-                |ptr| compiler.vars.get_type(ptr),
-                |n| compiler.get_local_type(n),
-                &compiler.args_list,
+                &mut |ptr| compiler.vars.get_type(ptr),
+                &|n| compiler.get_local_type(n),
+                &|n| compiler.args_list[n].into(),
             )
         {
             let is_not_nan = builder.ins().fcmp(FloatCC::Ordered, *num, *num);
@@ -371,17 +399,18 @@ impl Input {
 
     pub fn expected_type(
         &self,
-        vartype: impl Fn(Ptr) -> VariableWrite,
-        localtype: impl Fn(usize) -> VariableWrite,
+        mut vartype: &impl Fn(Ptr) -> VariableWrite,
+        localtype: &impl Fn(usize) -> VariableWrite,
+        args: &impl Fn(usize) -> VariableWrite,
     ) -> VariableWrite {
         match self {
             Input::Obj(o) => VariableWrite {
                 ty: Some(o.get_type()).into(),
-                skip_nan: !o.convert_to_number().is_nan(),
+                skip: o.get_skip(),
                 direct: true,
             },
             Input::Block(b) => b
-                .return_type(vartype, localtype)
+                .return_type(&mut vartype, localtype, args)
                 .expect("Shouldn't take return value of non-returning block"),
         }
     }

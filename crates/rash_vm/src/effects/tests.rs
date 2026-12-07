@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::{
     Ptr, ScratchBlock,
     builder::{c_if, c_if_else, c_repeat, change, fadd, fmul, set},
-    effects::{CheckEffects, Effects, VarTypeChecked, VariableWrite, analyze},
+    effects::{CheckEffects, Effects, SkipFlags, VarTypeChecked, VariableWrite, analyze},
     runtime::CustomBlockId,
 };
 
@@ -14,6 +14,7 @@ fn eff<T: CheckEffects>(input: &T) -> Effects {
         &|_| Effects::unknown(),
         &|_| VariableWrite::default(),
         &mut |_, _| {},
+        &|_| VariableWrite::default(),
     )
 }
 
@@ -179,10 +180,11 @@ fn repeat_loop_nested() {
     let e = blocks.effects(
         &mut |_| Effects::unknown(),
         // Let's say X was previously a number
-        &|_| VariableWrite::normal(VarTypeChecked::Number),
+        &|_| VariableWrite::new(VarTypeChecked::Number, SkipFlags::empty()),
         &|_| VariableWrite::default(),
         &mut |_| {},
         &mut |_, _| {},
+        &|_| VariableWrite::default(),
     );
 
     assert!(!e.is_unknown);

@@ -23,7 +23,7 @@ use ecow::EcoString;
 use crate::{
     Ptr,
     callbacks::{self, declare_callbacks},
-    compiler::{Compiler, FuncMap, FunctionArg, ScratchBlock, lists::ListManager},
+    compiler::{Compiler, FuncMap, ScratchBlock, lists::ListManager},
     config::{print_blocks, print_ir},
     data_types::ScratchObject,
     effects::{Effects, VarTypeChecked, VariableWrite},
@@ -31,6 +31,7 @@ use crate::{
     jit_func::JitArgs,
     lists::ScratchListDummy,
     runtime::{CustomBlockId, ScratchThread},
+    variable_storage::VariableSlot,
 };
 use rash_core::SpriteId;
 
@@ -44,7 +45,7 @@ pub fn compile(
     script: &[ScratchBlock],
     memory: &[ScratchObject],
     lists: &[ScratchListDummy],
-    lists_ty: &[VarTypeChecked],
+    lists_ty: &[VariableWrite],
     id: SpriteId,
     num_args: usize,
     is_inherently_pausable: bool,
@@ -157,7 +158,7 @@ fn fetch_function_arguments(
     arg_types: &[VariableWrite],
     builder: &mut FunctionBuilder<'_>,
     args_ptr: cranelift::prelude::Value,
-) -> Vec<FunctionArg> {
+) -> Vec<VariableSlot> {
     let mut args_list = Vec::new();
     for i in 0..num_args {
         let o = (i * std::mem::size_of::<ScratchObject>()) as i32;
@@ -198,10 +199,7 @@ fn fetch_function_arguments(
             }
         };
 
-        args_list.push(FunctionArg {
-            val,
-            skip_nan: datatype.skip_nan,
-        });
+        args_list.push(VariableSlot::new(val, datatype.skip));
     }
     args_list
 }

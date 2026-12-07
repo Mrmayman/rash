@@ -16,7 +16,7 @@ impl<'a> Compiler<'a> {
         let (ptr, ty) = self.lists.get(l, builder, &mut self.constants);
         self.call_function(
             builder,
-            match ty {
+            match ty.ty {
                 VarTypeChecked::Number => list::CLEAR_NUM,
                 VarTypeChecked::Bool => list::CLEAR_BOOL,
                 VarTypeChecked::String => list::CLEAR_STR,
@@ -35,7 +35,7 @@ impl<'a> Compiler<'a> {
             codegen::ir::UserExternalName,
             &[codegen::ir::Type],
             &[codegen::ir::Value],
-        ) = match ty {
+        ) = match ty.ty {
             VarTypeChecked::Number => {
                 let i = i.get_number(self, builder);
                 (list::PUSH_NUM, &[I64, F64], &[ptr, i])

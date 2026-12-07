@@ -4,7 +4,7 @@ use ecow::EcoString;
 use crate::{
     ScratchObject,
     constant_set::ConstantMap,
-    effects::{Effects, VariableWrite},
+    effects::{Effects, SkipFlags, VariableWrite},
     input_primitives::{Ptr, RtStr, ScratchValue},
 };
 
@@ -61,10 +61,14 @@ pub trait VarStore {
         let v = constants.get_float(num, builder);
         self.store(
             ptr,
-            VariableSlot {
-                val: ScratchValue::Num(v),
-                skip_nan: !num.is_nan(),
-            },
+            VariableSlot::new(
+                ScratchValue::Num(v),
+                if !num.is_nan() {
+                    SkipFlags::NAN
+                } else {
+                    SkipFlags::empty()
+                },
+            ),
             builder,
             constants,
         );
@@ -80,7 +84,7 @@ pub trait VarStore {
         let v = constants.get_int(i64::from(num), builder);
         self.store(
             ptr,
-            VariableSlot::skip_nan(ScratchValue::Bool(v)),
+            VariableSlot::new(ScratchValue::Bool(v), SkipFlags::NAN),
             builder,
             constants,
         );
@@ -99,7 +103,14 @@ pub trait VarStore {
 
         self.store(
             ptr,
-            VariableSlot::normal(ScratchValue::String(s)),
+            VariableSlot {
+                val: ScratchValue::String(s),
+                skip: if string.is_ascii() {
+                    SkipFlags::UTF16
+                } else {
+                    SkipFlags::empty()
+                },
+            },
             builder,
             constants,
         );
@@ -112,21 +123,11 @@ pub trait VarStore {
 #[derive(Clone, Copy, Debug)]
 pub struct VariableSlot {
     pub val: ScratchValue,
-    pub skip_nan: bool,
+    pub skip: SkipFlags,
 }
 
 impl VariableSlot {
-    pub fn normal(val: ScratchValue) -> VariableSlot {
-        VariableSlot {
-            val,
-            skip_nan: false,
-        }
-    }
-
-    pub fn skip_nan(val: ScratchValue) -> VariableSlot {
-        VariableSlot {
-            val,
-            skip_nan: true,
-        }
+    pub fn new(val: ScratchValue, skip: SkipFlags) -> Self {
+        Self { val, skip }
     }
 }

@@ -1,6 +1,15 @@
 use ecow::EcoString;
 
-declare_module!("string.rs", 5, contains, letter, join, len);
+declare_module!(
+    "string.rs",
+    5,
+    contains,
+    letter_unicode,
+    letter_ascii,
+    join,
+    len_unicode,
+    len_ascii
+);
 
 pub unsafe extern "C" fn contains(string: *mut EcoString, substring: *mut EcoString) -> i64 {
     let contains = {
@@ -16,7 +25,7 @@ pub unsafe extern "C" fn contains(string: *mut EcoString, substring: *mut EcoStr
     i64::from(contains)
 }
 
-pub unsafe extern "C" fn letter(string: *mut EcoString, index: f64, out: *mut EcoString) {
+pub unsafe extern "C" fn letter_unicode(string: *mut EcoString, index: f64, out: *mut EcoString) {
     let string = unsafe { string.read() };
     let letter = get_char_at_index(index, &string);
 
@@ -24,6 +33,7 @@ pub unsafe extern "C" fn letter(string: *mut EcoString, index: f64, out: *mut Ec
     if let Some(letter) = letter {
         output.push(letter);
     }
+    drop(string);
 
     unsafe {
         out.write(output);
@@ -48,6 +58,17 @@ fn get_char_at_index(index: f64, string: &str) -> Option<char> {
     // but 2 chars in UTF-16 Scratch string.
 }
 
+pub unsafe extern "C" fn letter_ascii(string: *mut EcoString, index: f64, out: *mut EcoString) {
+    let string = unsafe { string.read() };
+    let index = index as usize - 1;
+    let output = EcoString::inline(&string[index..index + 1]);
+    drop(string);
+
+    unsafe {
+        out.write(output);
+    }
+}
+
 /// Callback from JIT code to join two strings
 pub unsafe extern "C" fn join(a: *mut EcoString, b: *mut EcoString, out: *mut EcoString) {
     // TODO: verify the safety of this
@@ -61,14 +82,24 @@ pub unsafe extern "C" fn join(a: *mut EcoString, b: *mut EcoString, out: *mut Ec
     }
 }
 
-/// Callback from JIT code to get the length of a string
-pub unsafe extern "C" fn len(s: *mut EcoString) -> usize {
+/// Callback from JIT code to get the length of a unicode string
+pub unsafe extern "C" fn len_unicode(s: *mut EcoString) -> usize {
     let string = unsafe { &*s };
     // Scratch stores Strings in UTF-16 (unlike rust).
     // For example, skull emoji ("💀") is 4 chars in rust,
     // but 2 chars in Scratch.
     // So a conversion is needed.
     let len = string.encode_utf16().count();
+    unsafe {
+        std::ptr::drop_in_place(s);
+    }
+    len
+}
+
+/// Callback from JIT code to get the length of a string we know is ASCII (at compile time)
+pub unsafe extern "C" fn len_ascii(s: *mut EcoString) -> usize {
+    let string = unsafe { &*s };
+    let len = string.len();
     unsafe {
         std::ptr::drop_in_place(s);
     }

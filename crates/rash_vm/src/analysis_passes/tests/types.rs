@@ -18,7 +18,7 @@ fn global_type_of_single_write() {
 
     let analysis = builder.analyze_custom_blocks();
 
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::Number);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::Number);
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn global_type_intersects_across_blocks() {
 
     let analysis = builder.analyze_custom_blocks();
 
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::Object);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::Object);
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn global_type_keeps_overwritten_writes() {
         analysis.custom_blocks[&A].effects.writes[&X].ty,
         VarTypeChecked::String
     );
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::Object);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::Object);
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn global_type_ignores_unwritten_branches() {
         analysis.custom_blocks[&A].effects.writes[&X].ty,
         VarTypeChecked::Object
     );
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::Number);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::Number);
 }
 
 #[test]
@@ -75,8 +75,8 @@ fn global_type_intersects_initial_value() {
 
     let analysis = builder.analyze_custom_blocks();
 
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::Number);
-    assert_eq!(analysis.var_types[&Y], VarTypeChecked::Object);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::Number);
+    assert_eq!(analysis.var_types[&Y].ty, VarTypeChecked::Object);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn global_type_of_uninitialized_read_is_number() {
     let analysis = builder.analyze_custom_blocks();
 
     // Without an SB3 value the runtime starts the variable at `Number(0.0)`.
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::Number);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::Number);
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn api_string_literal_is_not_number_specialized() {
     let analysis = builder.analyze_custom_blocks();
 
     // The String write conflicts with the runtime `Number(0.0)` default.
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::Object);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::Object);
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn api_string_literal_with_string_initial_stays_string() {
 
     let analysis = builder.analyze_custom_blocks();
 
-    assert_eq!(analysis.var_types[&X], VarTypeChecked::String);
+    assert_eq!(analysis.var_types[&X].ty, VarTypeChecked::String);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn global_list_type_intersects_writes_and_initial_items() {
 
     let analysis = builder.analyze_custom_blocks();
 
-    assert_eq!(analysis.list_types[&L], VarTypeChecked::Object);
+    assert_eq!(analysis.list_types[&L].ty, VarTypeChecked::Object);
 }
 
 #[test]
@@ -136,5 +136,5 @@ fn global_list_type_agrees_on_number() {
 
     let analysis = builder.analyze_custom_blocks();
 
-    assert_eq!(analysis.list_types[&L], VarTypeChecked::Number);
+    assert_eq!(analysis.list_types[&L].ty, VarTypeChecked::Number);
 }
