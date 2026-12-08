@@ -24,6 +24,14 @@ impl ScratchBlock {
             ScratchBlock::VarRead(ptr) => format!("{ptr:?}"),
             ScratchBlock::ListClear(ptr) => format!("{ptr:?}.clear()"),
             ScratchBlock::ListPush(ptr, input) => format!("{ptr:?}.push({})", input.format(0)),
+            ScratchBlock::ListAsValue(ptr) => format!("{ptr:?}.as_value()"),
+            ScratchBlock::ListLength(ptr) => format!("{ptr:?}.len()"),
+            ScratchBlock::ListContains(ptr, input) => {
+                format!("{ptr:?}.contains({})", input.format(0))
+            }
+            ScratchBlock::ListIndexOf(ptr, input) => {
+                format!("{ptr:?}.index_of({})", input.format(0))
+            }
             ScratchBlock::LocalsGet(n) => format!("l{n}"),
             ScratchBlock::ControlWaitUntil(i) => func_call_inner("wait_until", &[i]),
             ScratchBlock::OpAdd(input, input1) => op_inner("+", input, input1),

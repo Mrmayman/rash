@@ -18,8 +18,13 @@ pub enum ScratchBlock {
     /// Reads a value from a value and returns it.
     /// Meant to be used as the input to other blocks.
     VarRead(Ptr),
+
     ListClear(ListId),
     ListPush(ListId, Input),
+    ListLength(ListId),
+    ListIndexOf(ListId, Input),
+    ListContains(ListId, Input),
+    ListAsValue(ListId),
 
     OpAdd(Input, Input),
     OpSub(Input, Input),
@@ -117,6 +122,7 @@ impl ScratchBlock {
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite,
         localtype: &impl Fn(usize) -> VariableWrite,
+        listtype: &impl Fn(ListId) -> VariableWrite,
         args_list: &impl Fn(usize) -> VariableWrite,
     ) -> Option<VariableWrite> {
         match self {
@@ -132,6 +138,18 @@ impl ScratchBlock {
             | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::new_no_skip(VarTypeChecked::Number)),
             ScratchBlock::FunctionGetArg(n) => Some(args_list(*n)),
 
+            ScratchBlock::ListAsValue(l) => {
+                let l = listtype(*l);
+                Some(VariableWrite::new(
+                    VarTypeChecked::String,
+                    if let VarTypeChecked::String | VarTypeChecked::Object = l.ty {
+                        l.skip
+                    } else {
+                        SkipFlags::UTF16
+                    },
+                ))
+            }
+
             ScratchBlock::OpAdd(_, _)
             | ScratchBlock::OpSub(_, _)
             | ScratchBlock::OpMul(_, _)
@@ -145,6 +163,8 @@ impl ScratchBlock {
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY
             | ScratchBlock::SensingDaysSince2000
+            | ScratchBlock::ListIndexOf(_, _)
+            | ScratchBlock::ListLength(_)
             | ScratchBlock::OpExp(_)
             | ScratchBlock::OpExp10(_)
             | ScratchBlock::OpAtan(_)
@@ -153,19 +173,20 @@ impl ScratchBlock {
             }
             ScratchBlock::OpStrLetterOf(_, s) => Some(VariableWrite::new(
                 VarTypeChecked::String,
-                s.get_skip(vartype, localtype, args_list),
+                s.get_skip(vartype, localtype, listtype, args_list),
             )),
             ScratchBlock::OpStrJoin(a, b) => Some(VariableWrite::new(
                 VarTypeChecked::String,
-                a.get_skip(vartype, localtype, args_list)
-                    & b.get_skip(vartype, localtype, args_list),
+                a.get_skip(vartype, localtype, listtype, args_list)
+                    & b.get_skip(vartype, localtype, listtype, args_list),
             )),
             ScratchBlock::OpAnd(_, _)
             | ScratchBlock::OpNot(_)
             | ScratchBlock::OpOr(_, _)
             | ScratchBlock::OpStrContains(_, _)
             | ScratchBlock::SensingMouseDown
-            | ScratchBlock::OpCmp(_, _, _) => {
+            | ScratchBlock::OpCmp(_, _, _)
+            | ScratchBlock::ListContains(_, _) => {
                 Some(VariableWrite::new_no_skip(VarTypeChecked::Bool))
             }
             ScratchBlock::VarSet(_, _)
@@ -236,6 +257,10 @@ impl ScratchBlock {
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListPush(_, _)
+            | ScratchBlock::ListAsValue(_)
+            | ScratchBlock::ListIndexOf(_, _)
+            | ScratchBlock::ListLength(_)
+            | ScratchBlock::ListContains(_, _)
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY => WillRefresh::No,
 
@@ -336,6 +361,8 @@ impl ScratchBlock {
             | ScratchBlock::MotionSetY(i)
             | ScratchBlock::ListPush(_, i)
             | ScratchBlock::ControlWaitUntil(i)
+            | ScratchBlock::ListContains(_, i)
+            | ScratchBlock::ListIndexOf(_, i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -403,6 +430,8 @@ impl ScratchBlock {
             | ScratchBlock::LocalsGet(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::ListClear(_)
+            | ScratchBlock::ListAsValue(_)
+            | ScratchBlock::ListLength(_)
             | ScratchBlock::VarRead(_) => {}
         }
     }
@@ -460,6 +489,8 @@ impl ScratchBlock {
             | ScratchBlock::MotionSetY(i)
             | ScratchBlock::ListPush(_, i)
             | ScratchBlock::ControlWaitUntil(i)
+            | ScratchBlock::ListContains(_, i)
+            | ScratchBlock::ListIndexOf(_, i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -527,6 +558,8 @@ impl ScratchBlock {
             | ScratchBlock::LocalsGet(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::ListClear(_)
+            | ScratchBlock::ListAsValue(_)
+            | ScratchBlock::ListLength(_)
             | ScratchBlock::VarRead(_) => {}
         }
         on_block(self);

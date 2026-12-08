@@ -6,7 +6,7 @@ use std::ptr;
 use ecow::EcoString;
 
 use crate::ScratchObject;
-use crate::data_types::ScratchCmp;
+use crate::data_types::{ScratchCmp, number_to_string};
 
 mod iter;
 
@@ -25,6 +25,7 @@ const _A: () = {
 pub trait ListElement: Clone + Default {
     fn from_object(obj: &ScratchObject) -> Self;
     fn to_object(&self) -> ScratchObject;
+    fn to_scratch_string(&self) -> EcoString;
 }
 
 impl ListElement for f64 {
@@ -34,6 +35,10 @@ impl ListElement for f64 {
 
     fn to_object(&self) -> ScratchObject {
         ScratchObject::Number(*self)
+    }
+
+    fn to_scratch_string(&self) -> EcoString {
+        number_to_string(*self)
     }
 }
 
@@ -45,6 +50,10 @@ impl ListElement for bool {
     fn to_object(&self) -> ScratchObject {
         ScratchObject::Bool(*self)
     }
+
+    fn to_scratch_string(&self) -> EcoString {
+        if *self { "true".into() } else { "false".into() }
+    }
 }
 
 impl ListElement for EcoString {
@@ -54,6 +63,10 @@ impl ListElement for EcoString {
 
     fn to_object(&self) -> ScratchObject {
         ScratchObject::String(self.clone())
+    }
+
+    fn to_scratch_string(&self) -> EcoString {
+        self.clone()
     }
 }
 
@@ -65,6 +78,10 @@ impl ListElement for ScratchObject {
     fn to_object(&self) -> ScratchObject {
         self.clone()
     }
+
+    fn to_scratch_string(&self) -> EcoString {
+        self.convert_to_string()
+    }
 }
 
 #[repr(C)]
@@ -75,7 +92,7 @@ pub struct ScratchListDummy {
 }
 
 impl ScratchListDummy {
-    pub fn from_list<T: Clone + Default>(list: &ScratchList<T>) -> Self {
+    pub fn from_list<T: ListElement>(list: &ScratchList<T>) -> Self {
         Self {
             ptr: list.buf as usize,
             len: list.len,
@@ -140,13 +157,13 @@ impl ScratchListDummy {
 /// - Slots `len..cap` contain valid "empty" `T` values (from `FEmpty`).
 /// - `len <= cap`.
 #[repr(C)]
-pub struct ScratchList<T: Clone + Default> {
+pub struct ScratchList<T: ListElement> {
     buf: *mut T,
     len: u32,
     cap: NonZero<u32>,
 }
 
-impl<T: Clone + Default + std::fmt::Debug> Clone for ScratchList<T> {
+impl<T: ListElement /*+ std::fmt::Debug*/> Clone for ScratchList<T> {
     fn clone(&self) -> Self {
         let cap = self.cap;
         let buf = Self::alloc_buf(cap);
@@ -166,7 +183,7 @@ impl<T: Clone + Default + std::fmt::Debug> Clone for ScratchList<T> {
     }
 }
 
-impl<T: Clone + Default> ScratchList<T> {
+impl<T: ListElement> ScratchList<T> {
     pub fn new() -> Self {
         let buf = Self::alloc_buf(NonZero::new(1).unwrap());
         unsafe { buf.write(T::default()) };
@@ -372,7 +389,7 @@ impl<T: Clone + Default> ScratchList<T> {
     }
 }
 
-impl<T: Clone + ScratchCmp + Default> ScratchList<T> {
+impl<T: ListElement + ScratchCmp> ScratchList<T> {
     /// Finds the 1-indexed position of the first element equal to `value`
     /// (using the provided comparison function), or 0 if not found.
     pub fn index_of(&self, target: &T) -> usize {
@@ -387,7 +404,7 @@ impl<T: Clone + ScratchCmp + Default> ScratchList<T> {
     }
 }
 
-impl<T: Clone + Default> Drop for ScratchList<T> {
+impl<T: ListElement> Drop for ScratchList<T> {
     fn drop(&mut self) {
         let base = self.buf;
         for i in 0..self.cap.get() as usize {
@@ -399,7 +416,7 @@ impl<T: Clone + Default> Drop for ScratchList<T> {
     }
 }
 
-impl<T: Clone + Default> FromIterator<T> for ScratchList<T> {
+impl<T: ListElement> FromIterator<T> for ScratchList<T> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         let mut list = Self::new();
         let iter = iter.into_iter();
@@ -411,7 +428,7 @@ impl<T: Clone + Default> FromIterator<T> for ScratchList<T> {
     }
 }
 
-impl<T: Clone + Default + std::fmt::Debug> std::fmt::Debug for ScratchList<T> {
+impl<T: ListElement + std::fmt::Debug> std::fmt::Debug for ScratchList<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }

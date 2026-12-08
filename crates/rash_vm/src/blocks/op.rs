@@ -32,10 +32,15 @@ impl Compiler<'_> {
 
         let check_var = |ptr| self.vars.get_type(ptr);
         let check_local = |n| self.get_local_type(n);
+        let check_list = &|n| self.lists.get_type(n);
         let check_args = |i| crate::effects::VariableWrite::from(self.args_list[i]);
 
-        let at = a.expected_type(&check_var, &check_local, &check_args).ty;
-        let bt = b.expected_type(&check_var, &check_local, &check_args).ty;
+        let at = a
+            .expected_type(&check_var, &check_local, &check_list, &check_args)
+            .ty;
+        let bt = b
+            .expected_type(&check_var, &check_local, &check_list, &check_args)
+            .ty;
 
         // Primitive checks involving numbers/bools,
         // based on our smart (conservative) type analysis
@@ -52,18 +57,18 @@ impl Compiler<'_> {
                 };
                 let ieee = builder.ins().fcmp(ieee_cc, na, nb);
 
-                let check_args = |i| crate::effects::VariableWrite::from(self.args_list[i]);
-
                 // If neither operand can be NaN, the IEEE result is already correct.
                 let can_a_nan = a.could_be_nan(
                     &mut |ptr| self.vars.get_type(ptr),
                     &|n| self.get_local_type(n),
-                    &check_args,
+                    &|n| self.lists.get_type(n),
+                    &|i| crate::effects::VariableWrite::from(self.args_list[i]),
                 );
                 let can_b_nan = b.could_be_nan(
                     &mut |ptr| self.vars.get_type(ptr),
                     &|n| self.get_local_type(n),
-                    &check_args,
+                    &|n| self.lists.get_type(n),
+                    &|i| crate::effects::VariableWrite::from(self.args_list[i]),
                 );
 
                 let res = match (can_a_nan, can_b_nan) {
@@ -268,6 +273,7 @@ impl Compiler<'_> {
         let unicode = input.could_be_utf16(
             &mut |p| self.vars.get_type(p),
             &|p| self.get_local_type(p),
+            &|n| self.lists.get_type(n),
             &|a| self.args_list[a].into(),
         );
         let input = input.get_string(self, builder);
@@ -319,6 +325,7 @@ impl Compiler<'_> {
         let is_utf16 = string.could_be_utf16(
             &mut |p| self.vars.get_type(p),
             &|p| self.get_local_type(p),
+            &|n| self.lists.get_type(n),
             &|a| self.args_list[a].into(),
         );
         let string = string.get_string(self, builder);

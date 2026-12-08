@@ -24,4 +24,8 @@ impl<'a> ListManager<'a> {
         let ptr = unsafe { self.base_ptr.add(id.0) };
         (constants.get_int(ptr as i64, builder), self.lists_ty[id.0])
     }
+
+    pub fn get_type(&self, id: ListId) -> VariableWrite {
+        self.lists_ty[id.0]
+    }
 }

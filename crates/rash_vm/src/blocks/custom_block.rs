@@ -37,6 +37,7 @@ impl Compiler<'_> {
                     n.expected_type(
                         &|n| self.vars.get_type(n),
                         &|n| self.get_local_type(n),
+                        &|n| self.lists.get_type(n),
                         &|i| self.args_list[i].into(),
                     ),
                 )

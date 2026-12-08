@@ -15,6 +15,7 @@ fn eff<T: CheckEffects>(input: &T) -> Effects {
         &|_| VariableWrite::default(),
         &mut |_, _| {},
         &|_| VariableWrite::default(),
+        &|_| VariableWrite::default(),
     )
 }
 
@@ -184,6 +185,7 @@ fn repeat_loop_nested() {
         &|_| VariableWrite::default(),
         &mut |_| {},
         &mut |_, _| {},
+        &|_| VariableWrite::default(),
         &|_| VariableWrite::default(),
     );
 

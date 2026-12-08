@@ -167,14 +167,15 @@ impl Compiler<'_> {
             .retain(|n| !clobber.writes.contains_key(n));
     }
 
-    fn effects(&mut self, blocks: &[ScratchBlock]) -> Effects {
-        blocks.effects(
+    fn effects(&mut self, t: impl CheckEffects) -> Effects {
+        t.effects(
             &self.custom_block_effects,
             &|v| self.vars.get_type(v),
             &|n| self.get_local_type(n),
             &mut |_| {}, // We don't care if it returns early
             &mut |_, _| {},
             &|i| self.args_list[i].into(),
+            &|l| self.lists.get_type(l),
         )
     }
 
@@ -353,7 +354,7 @@ impl Compiler<'_> {
 
         let mut effects = self.effects(body);
         // Also consider condition (evaluated every iteration)
-        effects.sequence(&self.input_effects(input), &|v| self.vars.get_type(v));
+        effects.sequence(&self.effects(input), &|v| self.vars.get_type(v));
 
         let clobber = self.vars_to_avoid_clobbering(builder, &effects);
 
@@ -390,17 +391,6 @@ impl Compiler<'_> {
             .retain(|n| !clobber.writes.contains_key(n));
         self.vars
             .reinit(builder, &mut self.constants, self.memory, &clobber);
-    }
-
-    fn input_effects(&mut self, input: &Input) -> Effects {
-        input.effects(
-            &self.custom_block_effects,
-            &|v| self.vars.get_type(v),
-            &|n| self.get_local_type(n),
-            &mut |_| {},
-            &mut |_, _| {},
-            &|i| self.args_list[i].into(),
-        )
     }
 
     /// An example is worth a thousand words:
@@ -502,6 +492,7 @@ impl Compiler<'_> {
                     n.get_skip(
                         &mut |n| self.vars.get_type(n),
                         &|n| self.get_local_type(n),
+                        &|n| self.lists.get_type(n),
                         &|i| self.args_list[i].into(),
                     ),
                 )

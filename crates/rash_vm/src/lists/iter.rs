@@ -1,11 +1,11 @@
-use crate::lists::ScratchList;
+use crate::lists::{ListElement, ScratchList};
 
-pub struct ScratchListIter<'a, T: Clone + Default> {
+pub struct ScratchListIter<'a, T: ListElement> {
     list: &'a ScratchList<T>,
     index: u32,
 }
 
-impl<'a, T: Clone + Default> Iterator for ScratchListIter<'a, T> {
+impl<'a, T: ListElement> Iterator for ScratchListIter<'a, T> {
     type Item = &'a T;
 
     #[inline]
@@ -32,11 +32,11 @@ impl<'a, T: Clone + Default> Iterator for ScratchListIter<'a, T> {
     }
 }
 
-impl<T: Clone + Default> ExactSizeIterator for ScratchListIter<'_, T> {}
+impl<T: ListElement> ExactSizeIterator for ScratchListIter<'_, T> {}
 
-impl<T: Clone + Default> std::iter::FusedIterator for ScratchListIter<'_, T> {}
+impl<T: ListElement> std::iter::FusedIterator for ScratchListIter<'_, T> {}
 
-impl<T: Clone + Default> ScratchList<T> {
+impl<T: ListElement> ScratchList<T> {
     #[inline]
     pub fn iter(&self) -> ScratchListIter<'_, T> {
         ScratchListIter {
@@ -46,7 +46,7 @@ impl<T: Clone + Default> ScratchList<T> {
     }
 }
 
-impl<'a, T: Clone + Default> IntoIterator for &'a ScratchList<T> {
+impl<'a, T: ListElement> IntoIterator for &'a ScratchList<T> {
     type Item = &'a T;
     type IntoIter = ScratchListIter<'a, T>;
 

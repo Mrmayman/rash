@@ -4,8 +4,8 @@ use bimap::BiHashMap;
 use cranelift::{
     codegen::{
         ir::{
-            AbiParam, ExtFuncData, ExternalName, FuncRef, SigRef, StackSlot, Type,
-            UserExternalName, UserExternalNameRef,
+            AbiParam, ExtFuncData, ExternalName, FuncRef, MemFlagsData, SigRef, StackSlot, Type,
+            UserExternalName, UserExternalNameRef, condcodes::IntCC, types::I32,
         },
         isa::CallConv,
     },
@@ -137,6 +137,7 @@ impl<'a> Compiler<'a> {
             types_from_callsite,
             &mut |_, _| {},
             &|n| args_list[n].into(),
+            &|l| lists.get_type(l),
         );
 
         let vars: Box<dyn VarStore> = if effects.is_unknown {
@@ -488,6 +489,25 @@ impl<'a> Compiler<'a> {
             }
             ScratchBlock::ListPush(l, i) => {
                 self.list_push(builder, *l, i);
+            }
+            ScratchBlock::ListAsValue(l) => {
+                return Some(ScratchValue::String(self.list_as_value(builder, *l)));
+            }
+            ScratchBlock::ListContains(l, item) => {
+                let output = self.list_int_index_of(builder, *l, item);
+                let zero = self.constants.get_int(0, builder);
+                let icmp = builder.ins().icmp(IntCC::NotEqual, output, zero);
+                return Some(ScratchValue::Bool(builder.ins().uextend(I64, icmp)));
+            }
+            ScratchBlock::ListIndexOf(l, item) => {
+                let output = self.list_int_index_of(builder, *l, item);
+                return Some(ScratchValue::Num(builder.ins().fcvt_from_uint(F64, output)));
+            }
+            ScratchBlock::ListLength(l) => {
+                let (ptr, _) = self.lists.get(*l, builder, &mut self.constants);
+                let len = builder.ins().load(I32, MemFlagsData::new(), ptr, 8);
+                let len = builder.ins().fcvt_from_uint(F64, len);
+                return Some(ScratchValue::Num(len));
             }
         }
         None

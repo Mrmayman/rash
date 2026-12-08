@@ -111,6 +111,12 @@ pub fn object(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, 
                     let ptr = ctx.get_var(id);
                     ScratchBlock::VarRead(ptr).into()
                 }
+                json_id::LIST => {
+                    let id =
+                        get_expect_str(vec.get(2), || format!("b.inputs.{name}[1][2]")).trace(F)?;
+                    let ptr = ctx.get_list(id);
+                    ScratchBlock::ListAsValue(ptr).into()
+                }
                 _ => {
                     panic!("Unknown array input: {vec:?}")
                 }
@@ -163,6 +169,11 @@ pub fn string(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, 
                     let id = vec.get(2).unwrap().as_str().unwrap();
                     let ptr = ctx.get_var(id);
                     ScratchBlock::VarRead(ptr).into()
+                }
+                json_id::LIST => {
+                    let id = vec.get(2).unwrap().as_str().unwrap();
+                    let ptr = ctx.get_list(id);
+                    ScratchBlock::ListAsValue(ptr).into()
                 }
                 _ => {
                     panic!("Unknown input: {vec:?}")

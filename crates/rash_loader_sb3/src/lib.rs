@@ -392,6 +392,23 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_addtolist")?;
             Ok(ScratchBlock::ListPush(list_id, obj))
         }
+        "data_itemnumoflist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_itemnumoflist")?;
+            Ok(ScratchBlock::ListIndexOf(list_id, obj))
+        }
+        "data_listcontainsitem" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_itemnumoflist")?;
+            Ok(ScratchBlock::ListContains(list_id, obj))
+        }
+        "data_lengthoflist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            Ok(ScratchBlock::ListLength(list_id))
+        }
         _ => {
             println!("Unknown opcode: {}\n{b:#?}\n", b.opcode);
             Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))

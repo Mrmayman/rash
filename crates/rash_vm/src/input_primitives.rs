@@ -129,10 +129,11 @@ impl Input {
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite,
         localtype: &impl Fn(usize) -> VariableWrite,
+        listtype: &impl Fn(ListId) -> VariableWrite,
         args_list: &impl Fn(usize) -> VariableWrite,
     ) -> SkipFlags {
-        let skip_nan = !self.could_be_nan(vartype, localtype, args_list);
-        let skip_utf16 = !self.could_be_utf16(vartype, localtype, args_list);
+        let skip_nan = !self.could_be_nan(vartype, localtype, listtype, args_list);
+        let skip_utf16 = !self.could_be_utf16(vartype, localtype, listtype, args_list);
         SkipFlags::new(skip_nan, skip_utf16)
     }
 
@@ -140,6 +141,7 @@ impl Input {
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite,
         localtype: &impl Fn(usize) -> VariableWrite,
+        listtype: &impl Fn(ListId) -> VariableWrite,
         args_list: &impl Fn(usize) -> VariableWrite,
     ) -> bool {
         match self {
@@ -149,7 +151,7 @@ impl Input {
                     return !args_list(idx).skip.contains(SkipFlags::NAN);
                 }
                 block
-                    .return_type(vartype, localtype, args_list)
+                    .return_type(vartype, localtype, listtype, args_list)
                     .is_none_or(|n| !n.skip.contains(SkipFlags::NAN))
             }
         }
@@ -159,6 +161,7 @@ impl Input {
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite,
         localtype: &impl Fn(usize) -> VariableWrite,
+        listtype: &impl Fn(ListId) -> VariableWrite,
         args_list: &impl Fn(usize) -> VariableWrite,
     ) -> bool {
         match self {
@@ -168,7 +171,7 @@ impl Input {
                     return !args_list(idx).skip.contains(SkipFlags::UTF16);
                 }
                 block
-                    .return_type(vartype, localtype, args_list)
+                    .return_type(vartype, localtype, listtype, args_list)
                     .is_none_or(|n| !n.skip.contains(SkipFlags::UTF16))
             }
         }
@@ -257,6 +260,7 @@ impl Input {
             && self.could_be_nan(
                 &mut |ptr| compiler.vars.get_type(ptr),
                 &|n| compiler.get_local_type(n),
+                &|n| compiler.lists.get_type(n),
                 &|n| compiler.args_list[n].into(),
             )
         {
@@ -403,6 +407,7 @@ impl Input {
         &self,
         mut vartype: &impl Fn(Ptr) -> VariableWrite,
         localtype: &impl Fn(usize) -> VariableWrite,
+        listtype: &impl Fn(ListId) -> VariableWrite,
         args: &impl Fn(usize) -> VariableWrite,
     ) -> VariableWrite {
         match self {
@@ -412,7 +417,7 @@ impl Input {
                 direct: true,
             },
             Input::Block(b) => b
-                .return_type(&mut vartype, localtype, args)
+                .return_type(&mut vartype, localtype, listtype, args)
                 .expect("Shouldn't take return value of non-returning block"),
         }
     }

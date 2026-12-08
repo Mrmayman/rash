@@ -78,6 +78,7 @@ impl Compiler<'_> {
                             .return_type(
                                 &mut |n| self.vars.get_type(n),
                                 &|n| self.get_local_type(n),
+                                &|n| self.lists.get_type(n),
                                 &|i| crate::effects::VariableWrite::from(self.args_list[i]),
                             )
                             .map(|n| n.skip)

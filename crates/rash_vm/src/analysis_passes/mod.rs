@@ -155,6 +155,7 @@ impl ProjectBuilder {
                 };
 
                 let var_known = |ptr| var_types.get(&ptr).copied().unwrap_or_default();
+                let list_known = |l| list_types.get(&l).copied().unwrap_or_default();
                 let eff = analyze(
                     &script.blocks,
                     &|child| lookup_effects(&effects_by_block, child),
@@ -167,6 +168,11 @@ impl ProjectBuilder {
                         record_call_site(&mut call_sites, child, local_effects);
                     },
                     &|_| VariableWrite::default(),
+                    if first_iteration {
+                        &|_| VariableWrite::default()
+                    } else {
+                        &list_known
+                    },
                 );
                 record_global_types(&eff, &mut var_types, &mut list_types, &mut changed);
                 if first_iteration {
@@ -202,6 +208,7 @@ impl ProjectBuilder {
                                     .map(|n| n.arguments[i])
                                     .unwrap_or_default()
                             },
+                            &|_| VariableWrite::default(),
                         );
                         record_global_types(&eff, &mut var_types, &mut list_types, &mut changed);
                         extend_accessed(accessed_vars, accessed_lists, &eff);
@@ -212,6 +219,7 @@ impl ProjectBuilder {
                 let parent_call_site = previous_call_sites.get(&block_id).cloned();
 
                 let var_known = |ptr| var_types.get(&ptr).copied().unwrap_or_default();
+                let list_known = |l| list_types.get(&l).copied().unwrap_or_default();
                 let effects = analyze(
                     &script.blocks,
                     &|child| lookup_effects(&effects_by_block, child),
@@ -244,6 +252,11 @@ impl ProjectBuilder {
                             .get(&block_id)
                             .map(|n| n.arguments[i])
                             .unwrap_or_default()
+                    },
+                    if first_iteration {
+                        &|_| VariableWrite::default()
+                    } else {
+                        &list_known
                     },
                 );
                 record_global_types(&effects, &mut var_types, &mut list_types, &mut changed);
