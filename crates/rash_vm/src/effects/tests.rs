@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    Ptr, ScratchBlock,
+    ListId, Ptr, ScratchBlock,
     builder::{c_if, c_if_else, c_repeat, change, fadd, fmul, set},
     effects::{CheckEffects, Effects, SkipFlags, VarTypeChecked, VariableWrite, analyze},
     runtime::CustomBlockId,
@@ -325,4 +325,210 @@ fn stop_this_script_multiple_returns_stress() {
     // - another early path String
     // - final Float
     assert_eq!(e.writes[&Z].ty, VarTypeChecked::Object);
+}
+
+const L: ListId = ListId(0);
+const L2: ListId = ListId(1);
+
+#[test]
+fn list_push_tracks_type() {
+    let blocks = vec![
+        ScratchBlock::ListPush(L, 1.0.into()),
+        ScratchBlock::ListPush(L, 2.0.into()),
+    ];
+
+    let e = eff(&blocks);
+
+    assert!(!e.is_unknown);
+    assert_eq!(e.list_writes.len(), 1);
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+    assert!(e.list_reads.is_empty());
+    assert!(e.list_untyped_writes.is_empty());
+}
+
+#[test]
+fn list_push_multiple_lists() {
+    let blocks = vec![
+        ScratchBlock::ListPush(L, 1.0.into()),
+        ScratchBlock::ListPush(L2, true.into()),
+    ];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.list_writes.len(), 2);
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+    assert_eq!(e.list_writes[&L2].ty, VarTypeChecked::Bool);
+}
+
+#[test]
+fn list_push_conflicting_types_collapse() {
+    let blocks = vec![
+        ScratchBlock::ListPush(L, 1.0.into()),
+        ScratchBlock::ListPush(L, "hello".into()),
+    ];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.list_writes.len(), 1);
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Object);
+}
+
+#[test]
+fn list_clear_is_untyped_write() {
+    let blocks = vec![ScratchBlock::ListClear(L)];
+
+    let e = eff(&blocks);
+
+    assert!(e.list_untyped_writes.contains(&L));
+    assert!(e.list_writes.is_empty());
+    assert!(e.list_reads.is_empty());
+}
+
+#[test]
+fn list_reads_tracked() {
+    let blocks = vec![ScratchBlock::ListAsValue(L), ScratchBlock::ListLength(L)];
+
+    let e = eff(&blocks);
+
+    assert!(e.list_reads.contains(&L));
+    assert!(e.list_writes.is_empty());
+    assert!(e.list_untyped_writes.is_empty());
+}
+
+#[test]
+fn list_contains_reads_list_and_input() {
+    let blocks = vec![ScratchBlock::ListContains(L, X.into())];
+
+    let e = eff(&blocks);
+
+    assert!(e.list_reads.contains(&L));
+    assert!(e.reads.contains(&X));
+    assert!(e.list_writes.is_empty());
+}
+
+#[test]
+fn list_index_of_reads_list_and_input() {
+    let blocks = vec![ScratchBlock::ListIndexOf(L, X.into())];
+
+    let e = eff(&blocks);
+
+    assert!(e.list_reads.contains(&L));
+    assert!(e.reads.contains(&X));
+}
+
+#[test]
+fn list_all_effect_fields_tracked() {
+    let blocks = vec![
+        ScratchBlock::ListClear(L),
+        ScratchBlock::ListPush(L, 1.0.into()),
+        ScratchBlock::ListAsValue(L),
+    ];
+
+    let e = eff(&blocks);
+
+    assert!(e.list_untyped_writes.contains(&L));
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+    assert!(e.list_reads.contains(&L));
+}
+
+#[test]
+fn list_clear_and_push_together() {
+    let blocks = vec![
+        ScratchBlock::ListClear(L),
+        ScratchBlock::ListPush(L, "hello".into()),
+    ];
+
+    let e = eff(&blocks);
+
+    assert!(e.list_untyped_writes.contains(&L));
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::String);
+    assert!(e.list_reads.is_empty());
+}
+
+#[test]
+fn list_push_inside_if() {
+    let blocks = vec![c_if(true, vec![ScratchBlock::ListPush(L, 1.0.into())])];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.list_writes.len(), 1);
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+}
+
+#[test]
+fn list_push_inside_repeat() {
+    let blocks = vec![c_repeat(10.0, vec![ScratchBlock::ListPush(L, 1.0.into())])];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.list_writes.len(), 1);
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+}
+
+#[test]
+fn list_push_inside_if_else_same_type() {
+    let blocks = vec![c_if_else(
+        true,
+        vec![ScratchBlock::ListPush(L, 1.0.into())],
+        vec![ScratchBlock::ListPush(L, 2.0.into())],
+    )];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+}
+
+#[test]
+fn list_push_inside_if_else_conflicting_types() {
+    let blocks = vec![c_if_else(
+        true,
+        vec![ScratchBlock::ListPush(L, 1.0.into())],
+        vec![ScratchBlock::ListPush(L, "hello".into())],
+    )];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Object);
+}
+
+#[test]
+fn list_push_inside_if_else_one_branch_only() {
+    let blocks = vec![c_if_else(
+        true,
+        vec![ScratchBlock::ListPush(L, 1.0.into())],
+        vec![],
+    )];
+
+    let e = eff(&blocks);
+
+    // The push is conditional, but the type of what was (potentially) written
+    // is still tracked — this field describes writes, not resulting contents.
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+}
+
+#[test]
+fn list_conditional_then_unconditional_push() {
+    let blocks = vec![
+        c_if(true, vec![ScratchBlock::ListPush(L, 1.0.into())]),
+        ScratchBlock::ListPush(L, "hello".into()),
+    ];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Object);
+}
+
+#[test]
+fn combined_var_and_list_effects() {
+    let blocks = vec![
+        set(X, 1.0),
+        ScratchBlock::ListPush(L, 1.0.into()),
+        ScratchBlock::ListAsValue(L),
+    ];
+
+    let e = eff(&blocks);
+
+    assert_eq!(e.writes[&X].ty, VarTypeChecked::Number);
+    assert_eq!(e.list_writes[&L].ty, VarTypeChecked::Number);
+    assert!(e.list_reads.contains(&L));
 }
