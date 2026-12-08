@@ -7,6 +7,7 @@ use cranelift::{
     },
     frontend::FunctionBuilder,
 };
+use ecow::EcoString;
 
 use crate::{
     Input, ListId, Ptr, ScratchBlock, ScratchObject,
@@ -65,6 +66,15 @@ impl VarTypeChecked {
     #[must_use]
     pub fn intersect(self, other: Self) -> Self {
         if self == other { self } else { Self::Object }
+    }
+
+    pub fn size_bytes(&self) -> usize {
+        match self {
+            VarTypeChecked::Number => size_of::<f64>(),
+            VarTypeChecked::Bool => size_of::<i64>(),
+            VarTypeChecked::String => size_of::<EcoString>(),
+            VarTypeChecked::Object => size_of::<ScratchObject>(),
+        }
     }
 }
 
@@ -667,11 +677,11 @@ impl CheckEffects for ScratchBlock {
             ScratchBlock::ListAsValue(list) | ScratchBlock::ListLength(list) => {
                 Effects::with_list_read(*list)
             }
-            ScratchBlock::ListContains(list, input) | ScratchBlock::ListIndexOf(list, input) => {
-                input
-                    .effects(c, v, lc, e, f, args, li)
-                    .then(&Effects::with_list_read(*list), v)
-            }
+            ScratchBlock::ListContains(list, input)
+            | ScratchBlock::ListIndexOf(list, input)
+            | ScratchBlock::ListRead(list, input) => input
+                .effects(c, v, lc, e, f, args, li)
+                .then(&Effects::with_list_read(*list), v),
 
             ScratchBlock::FunctionGetArg(_)
             | ScratchBlock::LooksSetShown(_)

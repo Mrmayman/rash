@@ -32,6 +32,7 @@ impl ScratchBlock {
             ScratchBlock::ListIndexOf(ptr, input) => {
                 format!("{ptr:?}.index_of({})", input.format(0))
             }
+            ScratchBlock::ListRead(ptr, input) => format!("{ptr:?}[{}]", input.format(0)),
             ScratchBlock::LocalsGet(n) => format!("l{n}"),
             ScratchBlock::ControlWaitUntil(i) => func_call_inner("wait_until", &[i]),
             ScratchBlock::OpAdd(input, input1) => op_inner("+", input, input1),

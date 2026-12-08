@@ -261,7 +261,14 @@ impl ProjectBuilder {
             .into_iter()
             .map(|n| {
                 let id = ListId(n);
-                let ty = analysis.list_types.get(&id).copied().unwrap_or_default();
+                let mut ty = analysis.list_types.get(&id).copied().unwrap_or_default();
+                // TODO: find a way to get back the optimization without sacrificing correctness
+                //
+                // Auto string -> number normalization in list is turning empty values into "0" not ""
+                //
+                // This is a bug that I don't know how to fix performantly, so let's disable
+                // the optimization for now.
+                ty.ty = VarTypeChecked::Object;
                 let items = self.original_lists.remove(&id).unwrap_or_default();
                 let ld = match ty.ty {
                     VarTypeChecked::Number => ScratchListDummy::from_objects::<f64>(&items),

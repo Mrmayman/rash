@@ -101,6 +101,17 @@ pub fn print_memory(vm: &Runtime) {
     }
 }
 
+pub fn print_hex<T>(value: &T) {
+    let bytes =
+        unsafe { std::slice::from_raw_parts(value as *const T as *const u8, size_of::<T>()) };
+
+    for byte in bytes {
+        print!("{:02x} ", byte);
+    }
+
+    println!();
+}
+
 pub mod builder {
     use crate::{Input, Ptr, ScratchBlock};
 

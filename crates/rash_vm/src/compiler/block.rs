@@ -25,6 +25,7 @@ pub enum ScratchBlock {
     ListIndexOf(ListId, Input),
     ListContains(ListId, Input),
     ListAsValue(ListId),
+    ListRead(ListId, Input),
 
     OpAdd(Input, Input),
     OpSub(Input, Input),
@@ -139,6 +140,8 @@ impl ScratchBlock {
             | ScratchBlock::OpAcos(_)
             | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::new_no_skip(VarTypeChecked::Number)),
             ScratchBlock::FunctionGetArg(n) => Some(args_list(*n)),
+
+            ScratchBlock::ListRead(l, _) => Some(listtype(*l)),
 
             ScratchBlock::ListAsValue(l) => {
                 let l = listtype(*l);
@@ -265,6 +268,7 @@ impl ScratchBlock {
             | ScratchBlock::ListIndexOf(_, _)
             | ScratchBlock::ListLength(_)
             | ScratchBlock::ListContains(_, _)
+            | ScratchBlock::ListRead(_, _)
             | ScratchBlock::SensingMouseX
             | ScratchBlock::SensingMouseY
             | ScratchBlock::MotionGetX
@@ -369,6 +373,7 @@ impl ScratchBlock {
             | ScratchBlock::ControlWaitUntil(i)
             | ScratchBlock::ListContains(_, i)
             | ScratchBlock::ListIndexOf(_, i)
+            | ScratchBlock::ListRead(_, i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -499,6 +504,7 @@ impl ScratchBlock {
             | ScratchBlock::ControlWaitUntil(i)
             | ScratchBlock::ListContains(_, i)
             | ScratchBlock::ListIndexOf(_, i)
+            | ScratchBlock::ListRead(_, i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)

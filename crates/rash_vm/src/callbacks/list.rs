@@ -2,8 +2,9 @@ use ecow::EcoString;
 
 use crate::{
     ScratchObject,
-    data_types::ScratchCmp,
-    lists::{ListElement, ScratchList},
+    callbacks::op::random_int_upto,
+    data_types::{ScratchCmp, string_to_number},
+    lists::{ListElement, ScratchList, ScratchListDummy},
 };
 
 declare_module!(
@@ -25,6 +26,7 @@ declare_module!(
     index_of_num,
     index_of_bool,
     index_of_str,
+    normalize_index
 );
 
 pub unsafe extern "C" fn clear_obj(lst: *mut ScratchList<ScratchObject>) {
@@ -114,4 +116,18 @@ fn list_index_of<T: ListElement + ScratchCmp>(lst: *const ScratchList<T>, i: &T)
         .position(|x| x.scratch_cmp(i).is_eq())
         .map(|index| (index + 1) as i64)
         .unwrap_or_default()
+}
+
+pub extern "C" fn normalize_index(lst: *const ScratchListDummy, i1: i64, i2: i64, i3: i64) -> i64 {
+    let lst = unsafe { &*lst };
+    let len = lst.len as i64;
+
+    let obj: ScratchObject = unsafe { std::mem::transmute([i1, i2, i3]) };
+    match obj {
+        ScratchObject::Number(n) => n as i64,
+        ScratchObject::Bool(b) => i64::from(b),
+        ScratchObject::String(s) if s == "last" => len,
+        ScratchObject::String(s) if s == "random" || s == "any" => random_int_upto(len),
+        ScratchObject::String(s) => string_to_number(&s) as i64,
+    }
 }

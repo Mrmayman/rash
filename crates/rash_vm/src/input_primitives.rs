@@ -250,6 +250,29 @@ impl Input {
         }
     }
 
+    pub(crate) fn get_number_int_floor(
+        &self,
+        compiler: &mut Compiler,
+        builder: &mut FunctionBuilder<'_>,
+    ) -> Value {
+        match self {
+            Input::Obj(scratch_object) => {
+                let num = scratch_object.convert_to_number();
+                compiler
+                    .constants
+                    .get_int(if num.is_nan() { 0 } else { num as i64 }, builder)
+            }
+            Input::Block(scratch_block) => {
+                let num = compiler
+                    .compile_block(scratch_block, builder)
+                    .unwrap()
+                    .get_number(compiler, builder);
+                // NaN automatically becomes zero
+                builder.ins().fcvt_to_sint_sat(I64, num)
+            }
+        }
+    }
+
     fn nan_check(
         &self,
         compiler: &mut Compiler<'_>,

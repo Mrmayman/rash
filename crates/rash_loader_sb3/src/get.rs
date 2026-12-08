@@ -85,7 +85,14 @@ pub fn object(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, 
                 | json_id::POSITIVE_NUMBER
                 | json_id::POSITIVE_INTEGER => match vec.get(1) {
                     Some(serde_json::Value::Number(number)) => number.as_f64().unwrap().into(),
-                    Some(serde_json::Value::String(string)) => string_to_number(string).into(),
+                    Some(serde_json::Value::String(string)) => {
+                        let num = string_to_number(string);
+                        if &number_to_string(num) != string {
+                            string.clone().into()
+                        } else {
+                            num.into()
+                        }
+                    }
                     None => {
                         return Err(RashError::field_not_found(&format!(
                             "b.inputs.{name}[1][1]"

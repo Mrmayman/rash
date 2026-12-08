@@ -523,6 +523,9 @@ impl<'a> Compiler<'a> {
                 let y = builder.ins().fpromote(F64, y);
                 return Some(ScratchValue::Num(y));
             }
+            ScratchBlock::ListRead(l, index) => {
+                return Some(self.list_read_generic(builder, *l, index));
+            }
         }
         None
     }
