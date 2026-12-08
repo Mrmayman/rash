@@ -222,7 +222,7 @@ impl Input {
         }
     }
 
-    pub(crate) fn get_number_int(
+    pub(crate) fn get_number_int_round(
         &self,
         compiler: &mut Compiler,
         builder: &mut FunctionBuilder<'_>,
@@ -232,15 +232,17 @@ impl Input {
                 let num = scratch_object.convert_to_number();
                 compiler
                     .constants
-                    .get_int(if num.is_nan() { 0 } else { num as i64 }, builder)
+                    .get_int(if num.is_nan() { 0 } else { num.round() as i64 }, builder)
             }
             Input::Block(scratch_block) => {
                 let num = compiler
                     .compile_block(scratch_block, builder)
                     .unwrap()
                     .get_number(compiler, builder);
+                let half = compiler.constants.get_float(0.5, builder);
+                let add_half = builder.ins().fadd(num, half);
                 // NaN automatically becomes zero
-                builder.ins().fcvt_to_sint_sat(I64, num)
+                builder.ins().fcvt_to_sint_sat(I64, add_half)
             }
         }
     }

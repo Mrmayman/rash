@@ -34,7 +34,7 @@ impl Compiler<'_> {
     ) {
         if let Input::Obj(obj) = input {
             let n = obj.convert_to_number();
-            if (n as i64) < 1 {
+            if (n.round() as i64) < 1 {
                 return;
             }
             // repeat Infinity becomes forever
@@ -57,7 +57,7 @@ impl Compiler<'_> {
         // Note: f64::INFINITY gets converted to i64::MAX
         // which is basically infinite (matching Scratch)
         // since it'd take decades to finish looping that much.
-        let loop_value = input.get_number_int(self, builder);
+        let loop_value = input.get_number_int_round(self, builder);
 
         let loop_block = builder.create_block();
         let end_block = builder.create_block();

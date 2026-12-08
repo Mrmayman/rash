@@ -292,8 +292,8 @@ fn repeat_invalid_inputs() {
     assert_eq!(memory[2].convert_to_number(), 0.0);
     assert_eq!(memory[3].convert_to_number(), 0.0);
     assert_eq!(memory[4].convert_to_number(), 0.0);
-    assert_eq!(memory[5].convert_to_number(), 0.0);
-    assert_eq!(memory[6].convert_to_number(), 0.0);
+    assert_eq!(memory[5].convert_to_number(), 1.0);
+    assert_eq!(memory[6].convert_to_number(), 1.0);
 }
 
 #[test]
@@ -320,8 +320,8 @@ fn repeat_invalid_inputs_runtime() {
     assert_eq!(memory[2].convert_to_number(), 0.0);
     assert_eq!(memory[3].convert_to_number(), 0.0);
     assert_eq!(memory[4].convert_to_number(), 0.0);
-    assert_eq!(memory[5].convert_to_number(), 0.0);
-    assert_eq!(memory[6].convert_to_number(), 0.0);
+    assert_eq!(memory[5].convert_to_number(), 1.0);
+    assert_eq!(memory[6].convert_to_number(), 1.0);
 }
 
 #[test]
