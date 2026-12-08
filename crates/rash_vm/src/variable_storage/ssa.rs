@@ -60,7 +60,8 @@ impl SsaVarStore {
                 }
                 VarTypeChecked::Bool => {
                     let raw = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
-                    let val = builder.ins().band_imm_u(raw, 0xff); // Fixes a UB issue (garbage data)
+                    let ff = constants.get_int(0xff, builder);
+                    let val = builder.ins().band(raw, ff); // Fixes a UB issue (garbage data)
                     ScratchValue::Bool(val)
                 }
                 VarTypeChecked::String => {
@@ -207,7 +208,8 @@ impl super::VarStore for SsaVarStore {
                 }
                 VarTypeChecked::Bool => {
                     let raw = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
-                    let i2 = builder.ins().band_imm_u(raw, 0xff); // Fixes a UB issue (garbage data)
+                    let ff = constants.get_int(0xff, builder);
+                    let i2 = builder.ins().band(raw, ff); // Fixes a UB issue (garbage data)
                     *val = VariableSlot::new(ScratchValue::Bool(i2), write.skip);
                 }
                 VarTypeChecked::String => {

@@ -56,7 +56,8 @@ impl VarStore for GenericVarStore {
             VarTypeChecked::Number => ScratchValue::Num(load_val(F64, 8)),
             VarTypeChecked::Bool => {
                 let raw = load_val(I64, 8);
-                let val = builder.ins().band_imm_u(raw, 0xff); // Fixes a UB issue (garbage data)
+                let ff = constants.get_int(0xff, builder);
+                let val = builder.ins().band(raw, ff); // Fixes a UB issue (garbage data)
                 ScratchValue::Bool(val)
             }
             VarTypeChecked::String => {

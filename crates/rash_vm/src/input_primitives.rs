@@ -614,18 +614,18 @@ impl ScratchValue {
 
     fn get_bool(&self, compiler: &mut Compiler, builder: &mut FunctionBuilder<'_>) -> Value {
         match self {
+            // (*n != 0.0 && !n.is_nan()) as i64
             ScratchValue::Num(value) => {
-                // (*n != 0.0 && !n.is_nan()) as i64
+                let zero = compiler.constants.get_int(0, builder);
 
                 // In Scratch, -0.0 is truthy. But IEEE 754 says -0.0 == +0.0.
                 // So we bitcast and check against raw bits of +0.0 (which is just 0)
                 let bits = builder.ins().bitcast(I64, MemFlagsData::new(), *value);
-                let is_not_zero = builder.ins().icmp_imm_u(IntCC::NotEqual, bits, 0);
+                let is_not_zero = builder.ins().icmp(IntCC::NotEqual, bits, zero);
                 let is_not_nan = builder.ins().fcmp(FloatCC::Equal, *value, *value);
 
                 let res = builder.ins().band(is_not_zero, is_not_nan);
                 let one = compiler.constants.get_int(1, builder);
-                let zero = compiler.constants.get_int(0, builder);
 
                 builder.ins().select(res, one, zero)
             }
@@ -656,9 +656,7 @@ impl ScratchValue {
                     &[],
                     &[i1, i2, compiler.temp_slot4.0],
                 );
-                let i1 = builder.ins().stack_load(I64, I64, compiler.temp_slot4.1, 0);
-                let i2 = builder.ins().stack_load(I64, I64, compiler.temp_slot4.1, 8);
-                ScratchValue::String(CompStr([i1, i2]))
+                ScratchValue::String(compiler.temp_slot_read_str(builder))
             }
             ScratchValue::Object(obj) => {
                 let [i1, i2, i3] = obj.0;

@@ -493,6 +493,13 @@ impl<'a> Compiler<'a> {
         None
     }
 
+    pub fn temp_slot_read_str(&mut self, builder: &mut FunctionBuilder<'_>) -> CompStr {
+        CompStr([
+            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 0),
+            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 8),
+        ])
+    }
+
     pub fn save_vars(&mut self, builder: &mut FunctionBuilder<'_>) {
         self.vars
             .save(builder, &mut self.constants, self.memory, &self.effects);
@@ -526,11 +533,7 @@ impl<'a> Compiler<'a> {
             &[],
             &[v1, v2, self.temp_slot4.0],
         );
-
-        CompStr([
-            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 0),
-            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 8),
-        ])
+        self.temp_slot_read_str(builder)
     }
 
     pub fn get_local_type(&self, n: usize) -> VariableWrite {
