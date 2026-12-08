@@ -20,9 +20,10 @@ pub struct CostumeId(pub i32);
 
 /// The global state of the VM at runtime.
 #[derive(Debug, Clone, Default)]
+#[repr(C)]
 pub struct RunState {
+    mouse: MouseState, // ABI
     sprites: Vec<(SpriteId, SpriteData)>,
-    mouse_down: bool,
 }
 
 impl RunState {
@@ -30,7 +31,7 @@ impl RunState {
     pub fn with_sprites(sprites: Vec<(SpriteId, SpriteData)>) -> Self {
         Self {
             sprites,
-            mouse_down: false,
+            mouse: MouseState::default(),
         }
     }
 
@@ -82,13 +83,31 @@ impl RunState {
 
     // TODO: "When clicked" events
     pub fn on_left_click(&mut self, pressed: bool) {
-        self.mouse_down = pressed;
+        self.mouse.clicked = pressed;
     }
 
     #[inline]
     pub fn mouse_down(&self) -> bool {
-        self.mouse_down
+        self.mouse.clicked
     }
+
+    pub fn set_mouse_position(&mut self, x: f32, y: f32) {
+        self.mouse.x = x;
+        self.mouse.y = y;
+    }
+
+    #[inline]
+    pub fn get_mouse_position(&self) -> (f32, f32) {
+        (self.mouse.x, self.mouse.y)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+#[repr(C)]
+struct MouseState {
+    x: f32, // ABI
+    y: f32, // ABI
+    clicked: bool,
 }
 
 const _E: () = {
@@ -97,7 +116,7 @@ const _E: () = {
 
 // WARNING: If you change this,
 // update the shader-side definition too in
-// `crates/rash_render/src/shaders/common.wgsl`
+// `crates/rash_render/src/shader.wgsl`
 /// The graphical state of each sprite. Passed to the shader.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]

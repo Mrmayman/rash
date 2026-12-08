@@ -1,4 +1,4 @@
-use rash_render::Renderer;
+use rash_render::{Renderer, WindowSize};
 
 use crate::{App, RuntimeConfig};
 
@@ -37,6 +37,10 @@ impl App {
                 let mut vm = self.builder.clone().build();
                 let renderer = Renderer::new_offscreen(
                     self.target.size(),
+                    WindowSize::new(
+                        self.config.project_resolution[0],
+                        self.config.project_resolution[1],
+                    ),
                     &self.wgpu.device,
                     &self.wgpu.queue,
                     &vm.sprite_load_info,
@@ -47,6 +51,12 @@ impl App {
                 self.renderer = renderer;
             }
             Message::UpdateConfig(new_config) => {
+                if new_config.project_resolution != self.config.project_resolution {
+                    self.renderer.set_project_resolution(WindowSize::new(
+                        new_config.project_resolution[0],
+                        new_config.project_resolution[1],
+                    ));
+                }
                 self.config = new_config;
             }
         }

@@ -5,6 +5,10 @@ use crate::{RenderTarget, WindowSize};
 use super::Renderer;
 
 impl Renderer {
+    pub fn set_project_resolution(&mut self, project_resolution: WindowSize) {
+        self.project_resolution = project_resolution;
+    }
+
     pub fn resize(
         &mut self,
         new_size: WindowSize,
@@ -19,7 +23,8 @@ impl Renderer {
             config.height = new_size.height;
             surface.configure(device, config);
 
-            self.global_state.resolution = [new_size.width as f32, new_size.height as f32];
+            self.global_state.global_resolution =
+                self.project_resolution.global_resolution(new_size);
             self.update_global_state(queue);
         }
     }
@@ -92,8 +97,9 @@ impl Renderer {
         queue: &wgpu::Queue,
     ) {
         let size = target.size();
-        if self.global_state.resolution != [size.width as f32, size.height as f32] {
-            self.global_state.resolution = [size.width as f32, size.height as f32];
+        let global_resolution = self.project_resolution.global_resolution(size);
+        if self.global_state.global_resolution != global_resolution {
+            self.global_state.global_resolution = global_resolution;
             self.update_global_state(queue);
         }
 

@@ -54,6 +54,16 @@ impl WindowSize {
     pub const fn new(width: u32, height: u32) -> Self {
         Self { width, height }
     }
+
+    /// The size of the project's coordinate space, in sprite position units,
+    /// for a render target of `target` size.
+    ///
+    /// The project's height is fixed, while the width follows the target's
+    /// aspect ratio so the project is never stretched.
+    pub fn global_resolution(self, target: Self) -> [f32; 2] {
+        let aspect = target.width as f32 / target.height as f32;
+        [self.height as f32 * aspect, self.height as f32]
+    }
 }
 
 // Code taken from tutorial: https://sotrh.github.io/learn-wgpu/
@@ -71,6 +81,8 @@ pub struct Renderer {
     global_buffer: wgpu::Buffer,
 
     window_size: WindowSize,
+    /// The project's resolution, in sprite position units.
+    project_resolution: WindowSize,
     global_state: GlobalBuffer,
     textures: Vec<Texture>,
     pub state: RunState,

@@ -137,6 +137,7 @@ impl App {
         let mut vm = builder.clone().build();
         let renderer = Renderer::new_offscreen(
             target.size(),
+            WindowSize::new(config.project_resolution[0], config.project_resolution[1]),
             &wgpu.device,
             &wgpu.queue,
             &vm.sprite_load_info,

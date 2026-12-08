@@ -11,8 +11,10 @@ use super::texture::Texture;
 use super::{Renderer, buffers::GlobalBuffer};
 
 impl Renderer {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         window_size: WindowSize,
+        project_resolution: WindowSize,
         surface: &wgpu::Surface<'_>,
         adapter: &wgpu::Adapter,
         device: &wgpu::Device,
@@ -27,6 +29,7 @@ impl Renderer {
 
         Self::new_with_format(
             window_size,
+            project_resolution,
             Some(config),
             false,
             device,
@@ -38,16 +41,28 @@ impl Renderer {
 
     pub fn new_offscreen(
         size: WindowSize,
+        project_resolution: WindowSize,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         sprite_load_info: &HashMap<SpriteId, SpriteLoadData>,
         costumes: &mut CostumeStore,
     ) -> Self {
-        Self::new_with_format(size, None, true, device, queue, sprite_load_info, costumes)
+        Self::new_with_format(
+            size,
+            project_resolution,
+            None,
+            true,
+            device,
+            queue,
+            sprite_load_info,
+            costumes,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_with_format(
         window_size: WindowSize,
+        project_resolution: WindowSize,
         config: Option<wgpu::SurfaceConfiguration>,
         encode_srgb_for_texture: bool,
         device: &wgpu::Device,
@@ -55,8 +70,6 @@ impl Renderer {
         sprite_load_info: &HashMap<SpriteId, SpriteLoadData>,
         costumes: &mut CostumeStore,
     ) -> Self {
-        let WindowSize { width, height } = window_size;
-
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Render Bind Group Layout"),
             entries: &[
@@ -107,7 +120,7 @@ impl Renderer {
         });
 
         let global_state = GlobalBuffer {
-            resolution: [width as f32, height as f32],
+            global_resolution: project_resolution.global_resolution(window_size),
         };
         let global_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Global Buffer"),
@@ -154,6 +167,7 @@ impl Renderer {
             render_pipeline,
             config,
             window_size,
+            project_resolution,
             bind_group,
             sprites_buffer,
             global_state,
@@ -208,11 +222,8 @@ fn create_render_pipeline(
     bind_group_layout: &wgpu::BindGroupLayout,
     costume_layout: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
-    let common = include_str!("shaders/common.wgsl");
-    let vert = common.to_owned() + include_str!("shaders/vert.wgsl");
-    let frag = common.to_owned()
-        + &include_str!("shaders/frag.wgsl").replace(
-            "    return color;",
+    let shader = include_str!("shader.wgsl").replace(
+            "    return color; // replace_with(gamma)",
             if encode_srgb_for_texture {
                 "    let encoded = select(1.055 * pow(color.rgb, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), color.rgb * 12.92, color.rgb <= vec3<f32>(0.0031308));\n    return vec4<f32>(encoded, color.a);"
             } else {
@@ -220,13 +231,9 @@ fn create_render_pipeline(
             },
         );
 
-    let vert_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Vertex Shader"),
-        source: wgpu::ShaderSource::Wgsl(vert.into()),
-    });
-    let frag_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Fragment Shader"),
-        source: wgpu::ShaderSource::Wgsl(frag.into()),
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Shader"),
+        source: wgpu::ShaderSource::Wgsl(shader.into()),
     });
 
     let render_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -239,13 +246,13 @@ fn create_render_pipeline(
         label: Some("Render Pipeline"),
         layout: Some(&render_pipeline_layout),
         vertex: wgpu::VertexState {
-            module: &vert_shader,
+            module: &shader,
             entry_point: Some("vs_main"),
             buffers: &[],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
-            module: &frag_shader,
+            module: &shader,
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format: output_format,

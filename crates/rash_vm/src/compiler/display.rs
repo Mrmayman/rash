@@ -40,6 +40,8 @@ impl ScratchBlock {
             ScratchBlock::OpDiv(input, input1) => op_inner("/", input, input1),
             ScratchBlock::SensingDaysSince2000 => "days_since_2000()".to_owned(),
             ScratchBlock::SensingMouseDown => "is_mouse_down()".to_owned(),
+            ScratchBlock::SensingMouseX => "mouse_x()".to_owned(),
+            ScratchBlock::SensingMouseY => "mouse_y()".to_owned(),
             ScratchBlock::OpRound(input) => func_call_inner("round", &[input]),
             ScratchBlock::OpStrJoin(input, input1) => func_call_inner("str.join", &[input, input1]),
             ScratchBlock::OpMod(input, input1) => op_inner("mod", input, input1),

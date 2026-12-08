@@ -364,6 +364,8 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         }
         "sensing_dayssince2000" => Ok(ScratchBlock::SensingDaysSince2000),
         "sensing_mousedown" => Ok(ScratchBlock::SensingMouseDown),
+        "sensing_mousex" => Ok(ScratchBlock::SensingMouseX),
+        "sensing_mousey" => Ok(ScratchBlock::SensingMouseY),
         "procedures_call" => {
             let block = ctx.get_custom_block(b)?;
 

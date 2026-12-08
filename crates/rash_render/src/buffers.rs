@@ -1,5 +1,6 @@
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GlobalBuffer {
-    pub resolution: [f32; 2],
+    /// The size of the project's coordinate space, in sprite position units.
+    pub global_resolution: [f32; 2],
 }

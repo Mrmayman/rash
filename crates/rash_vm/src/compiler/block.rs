@@ -112,6 +112,8 @@ pub enum ScratchBlock {
     LooksSetShown(bool),
     SensingDaysSince2000,
     SensingMouseDown,
+    SensingMouseX,
+    SensingMouseY,
 
     LogPrint(Input),
 }
@@ -163,6 +165,8 @@ impl ScratchBlock {
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY
             | ScratchBlock::SensingDaysSince2000
+            | ScratchBlock::SensingMouseX
+            | ScratchBlock::SensingMouseY
             | ScratchBlock::ListIndexOf(_, _)
             | ScratchBlock::ListLength(_)
             | ScratchBlock::OpExp(_)
@@ -261,6 +265,8 @@ impl ScratchBlock {
             | ScratchBlock::ListIndexOf(_, _)
             | ScratchBlock::ListLength(_)
             | ScratchBlock::ListContains(_, _)
+            | ScratchBlock::SensingMouseX
+            | ScratchBlock::SensingMouseY
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY => WillRefresh::No,
 
@@ -432,6 +438,8 @@ impl ScratchBlock {
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListAsValue(_)
             | ScratchBlock::ListLength(_)
+            | ScratchBlock::SensingMouseX
+            | ScratchBlock::SensingMouseY
             | ScratchBlock::VarRead(_) => {}
         }
     }
@@ -560,6 +568,8 @@ impl ScratchBlock {
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListAsValue(_)
             | ScratchBlock::ListLength(_)
+            | ScratchBlock::SensingMouseX
+            | ScratchBlock::SensingMouseY
             | ScratchBlock::VarRead(_) => {}
         }
         on_block(self);

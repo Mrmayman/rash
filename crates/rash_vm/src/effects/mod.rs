@@ -677,6 +677,8 @@ impl CheckEffects for ScratchBlock {
             | ScratchBlock::LooksSetShown(_)
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY
+            | ScratchBlock::SensingMouseX
+            | ScratchBlock::SensingMouseY
             | ScratchBlock::LocalsGet(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::SensingDaysSince2000 => Effects::new(),

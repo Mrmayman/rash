@@ -5,7 +5,9 @@ use cranelift::{
     codegen::{
         ir::{
             AbiParam, ExtFuncData, ExternalName, FuncRef, MemFlagsData, SigRef, StackSlot, Type,
-            UserExternalName, UserExternalNameRef, condcodes::IntCC, types::I32,
+            UserExternalName, UserExternalNameRef,
+            condcodes::IntCC,
+            types::{F32, I32},
         },
         isa::CallConv,
     },
@@ -508,6 +510,18 @@ impl<'a> Compiler<'a> {
                 let len = builder.ins().load(I32, MemFlagsData::new(), ptr, 8);
                 let len = builder.ins().fcvt_from_uint(F64, len);
                 return Some(ScratchValue::Num(len));
+            }
+            ScratchBlock::SensingMouseX => {
+                let ptr = self.jit_args.runstate_ptr;
+                let x = builder.ins().load(F32, MemFlagsData::new(), ptr, 0);
+                let x = builder.ins().fpromote(F64, x);
+                return Some(ScratchValue::Num(x));
+            }
+            ScratchBlock::SensingMouseY => {
+                let ptr = self.jit_args.runstate_ptr;
+                let y = builder.ins().load(F32, MemFlagsData::new(), ptr, 4);
+                let y = builder.ins().fpromote(F64, y);
+                return Some(ScratchValue::Num(y));
             }
         }
         None

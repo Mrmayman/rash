@@ -65,7 +65,20 @@ impl eframe::App for App {
             let available = ui.available_rect_before_wrap();
             let project_size = aspect_fit(available.size(), self.config.project_resolution);
             let rect = egui::Rect::from_center_size(available.center(), project_size);
-            let response = ui.allocate_rect(rect, egui::Sense::click());
+            let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+
+            if response.contains_pointer() // false if menu/window floats over rect
+                && rect.width() > 0.0
+                && rect.height() > 0.0
+                && let Some(pointer) = ctx.pointer_hover_pos()
+            {
+                let scale_x = self.config.project_resolution[0] as f32 / rect.width();
+                let scale_y = self.config.project_resolution[1] as f32 / rect.height();
+                let x = (pointer.x - rect.center().x) * scale_x;
+                let y = (rect.center().y - pointer.y) * scale_y;
+                self.renderer.state.set_mouse_position(x, y);
+            }
+
             let target_size = if self.config.render_at_high_resolution {
                 WindowSize::new(
                     (rect.width() * ctx.pixels_per_point()).round().max(1.0) as u32,
