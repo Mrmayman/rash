@@ -246,3 +246,34 @@ fn custom_blocks_inherit_non_refresh_from_non_refresh_caller() {
     );
     assert_eq!(m[0].convert_to_number(), 12.0);
 }
+
+#[test]
+fn wait_until_yields_until_condition() {
+    const Y: Ptr = Ptr(1);
+    let m = suite(
+        vec![
+            // Primary script: increments X once per tick (3 ticks total)
+            Script::new_green_flag(vec![
+                set(X, 0.0),
+                set(Y, 0.0),
+                c_repeat(3.0, vec![change(X, 1.0), ScratchBlock::ScreenRefresh]),
+            ]),
+            // Waiter script: yields each tick until X > 2.5 (i.e. X >= 3),
+            // then sets Y = 1 and finishes in that same tick.
+            Script::new_green_flag(vec![
+                ScratchBlock::ControlWaitUntil(
+                    ScratchBlock::OpCmp(
+                        ScratchBlock::VarRead(X).into(),
+                        2.5.into(),
+                        std::cmp::Ordering::Greater,
+                    )
+                    .into(),
+                ),
+                set(Y, 1.0),
+            ]),
+        ],
+        4,
+    );
+    assert_eq!(m[0].convert_to_number(), 3.0);
+    assert_eq!(m[1].convert_to_number(), 1.0);
+}

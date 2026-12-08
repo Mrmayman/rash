@@ -34,7 +34,7 @@ use rash_core::SpriteId;
 
 mod block;
 pub mod lists;
-pub use block::ScratchBlock;
+pub use block::{ScratchBlock, WillRefresh};
 mod display;
 
 pub struct Compiler<'compiler> {
@@ -222,6 +222,9 @@ impl<'a> Compiler<'a> {
             }
             ScratchBlock::ControlRepeatUntil(input, blocks) => {
                 self.control_repeat_until(builder, input, blocks);
+            }
+            ScratchBlock::ControlWaitUntil(input) => {
+                self.control_repeat_until(builder, input, &[ScratchBlock::ScreenRefresh]);
             }
             ScratchBlock::LocalsWith(locals, blocks) => {
                 self.control_locals_with(builder, locals, blocks);

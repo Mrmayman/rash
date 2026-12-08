@@ -649,6 +649,9 @@ impl CheckEffects for ScratchBlock {
                     .then(&Effects::that_yields(), v)
             }
             ScratchBlock::ScreenRefresh => Effects::that_yields(),
+            ScratchBlock::ControlWaitUntil(i) => i
+                .effects(c, v, l, e, f, args)
+                .then(&Effects::that_yields(), v),
 
             ScratchBlock::ListClear(list) => Effects::with_list_untyped_write(*list),
             ScratchBlock::ListPush(list, i) => {

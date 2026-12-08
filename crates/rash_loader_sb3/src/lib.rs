@@ -353,36 +353,14 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         "control_repeat" => control::repeat(b, ctx),
         "control_repeat_until" => control::repeat_until(b, ctx),
         "control_forever" => control::forever(b, ctx),
+        "control_stop" => control::stop(b),
+        "control_wait_until" => get::object(b, ctx, "CONDITION")
+            .trace("Block::compile.control_wait_until")
+            .map(ScratchBlock::ControlWaitUntil),
         "looks_say" => {
             // TODO: implement this properly
             let message = get::string(b, ctx, "MESSAGE").trace("Block::compile.looks_say")?;
             Ok(ScratchBlock::LogPrint(message))
-        }
-        "control_stop" => {
-            const T: &str = "Block::compile.data_setvariableto";
-            let stop_option = b
-                .fields
-                .stop_option
-                .as_deref()
-                .ok_or(RashError::field_not_found("b.fields.STOP_OPTION"))
-                .trace(T)?;
-            let option = stop_option
-                .first()
-                .ok_or(RashError::field_not_found("b.fields.STOP_OPTION[0]"))
-                .trace(T)?;
-            let s = option.as_str();
-
-            if s == Some("this script") {
-                Ok(ScratchBlock::ControlStopThisScript)
-            } else if s == Some("all") {
-                println!("TODO: Stop all");
-                Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))
-            } else if s == Some("other scripts in sprite") {
-                println!("TODO: Stop other scripts in sprite");
-                Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))
-            } else {
-                unreachable!();
-            }
         }
         "sensing_dayssince2000" => Ok(ScratchBlock::SensingDaysSince2000),
         "sensing_mousedown" => Ok(ScratchBlock::SensingMouseDown),

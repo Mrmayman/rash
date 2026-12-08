@@ -7,7 +7,7 @@ use memmap2::Mmap;
 use crate::{
     ListId, Ptr,
     compile_fn::{compile, prepare_buffer},
-    compiler::{FuncMap, ScratchBlock},
+    compiler::{FuncMap, ScratchBlock, WillRefresh},
     config::print_blocks,
     data_types::ScratchObject,
     effects::{Effects, VarTypeChecked, VariableWrite},
@@ -100,7 +100,9 @@ impl Script {
                     | ScratchBlock::ControlForever(blocks) => {
                         let mut trigger = false;
                         for block in blocks.iter_mut() {
-                            if block.could_trigger_refresh() {
+                            if let WillRefresh::DefinitelyDirect | WillRefresh::Indirect =
+                                block.could_trigger_refresh()
+                            {
                                 trigger = true;
                                 break;
                             }

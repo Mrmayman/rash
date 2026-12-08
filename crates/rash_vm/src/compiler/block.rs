@@ -68,6 +68,7 @@ pub enum ScratchBlock {
     ControlRepeatUntil(Input, Vec<ScratchBlock>),
     ControlForever(Vec<ScratchBlock>),
     ControlStopThisScript,
+    ControlWaitUntil(Input),
 
     FunctionCallNoScreenRefresh(CustomBlockId, Vec<Input>),
     FunctionCallScreenRefresh(CustomBlockId, Vec<Input>),
@@ -173,6 +174,7 @@ impl ScratchBlock {
             | ScratchBlock::ControlIfElse(_, _, _)
             | ScratchBlock::ControlRepeat(_, _)
             | ScratchBlock::ControlForever(_)
+            | ScratchBlock::ControlWaitUntil(_)
             | ScratchBlock::ScreenRefresh
             | ScratchBlock::ControlStopThisScript
             | ScratchBlock::FunctionCallNoScreenRefresh(_, _)
@@ -192,7 +194,7 @@ impl ScratchBlock {
     }
 
     #[must_use]
-    pub fn could_trigger_refresh(&self) -> bool {
+    pub fn could_trigger_refresh(&self) -> WillRefresh {
         match self {
             ScratchBlock::VarSet(_, _)
             | ScratchBlock::VarChange(_, _)
@@ -235,32 +237,48 @@ impl ScratchBlock {
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListPush(_, _)
             | ScratchBlock::MotionGetX
-            | ScratchBlock::MotionGetY => false,
+            | ScratchBlock::MotionGetY => WillRefresh::No,
 
             ScratchBlock::ControlIf(_, blocks)
             | ScratchBlock::ControlRepeatUntil(_, blocks)
             | ScratchBlock::ControlForever(blocks)
             | ScratchBlock::LocalsWith(_, blocks)
-            | ScratchBlock::ControlRepeat(_, blocks) => {
-                blocks.iter().any(ScratchBlock::could_trigger_refresh)
+            | ScratchBlock::ControlRepeat(_, blocks) => blocks
+                .iter()
+                .map(ScratchBlock::could_trigger_refresh)
+                .max()
+                .unwrap_or_default(),
+            ScratchBlock::ControlIfElse(_, blocks_then, blocks_else) => blocks_then
+                .iter()
+                .map(ScratchBlock::could_trigger_refresh)
+                .max()
+                .unwrap_or_default()
+                .max(
+                    blocks_else
+                        .iter()
+                        .map(ScratchBlock::could_trigger_refresh)
+                        .max()
+                        .unwrap_or_default(),
+                ),
+            ScratchBlock::LooksSetShown(show) => {
+                if *show {
+                    WillRefresh::Indirect
+                } else {
+                    WillRefresh::No
+                }
             }
-            ScratchBlock::ControlIfElse(_, blocks_then, blocks_else) => {
-                blocks_then.iter().any(ScratchBlock::could_trigger_refresh)
-                    || blocks_else.iter().any(ScratchBlock::could_trigger_refresh)
+
+            ScratchBlock::ScreenRefresh => WillRefresh::DefinitelyDirect,
+            ScratchBlock::FunctionCallScreenRefresh(_, _) | ScratchBlock::ControlWaitUntil(_) => {
+                WillRefresh::MaybeDirect
             }
-            ScratchBlock::LooksSetShown(b) => *b, // Triggers refresh on show, not hide
 
-            // TODO: This actually depends on the function itself
-            // Remove from here eventually
-            ScratchBlock::FunctionCallScreenRefresh(_, _) => true,
-
-            ScratchBlock::ScreenRefresh
-            | ScratchBlock::LogPrint(_)
+            ScratchBlock::LogPrint(_)
             | ScratchBlock::MotionGoToXY(_, _)
             | ScratchBlock::MotionChangeX(_)
             | ScratchBlock::MotionChangeY(_)
             | ScratchBlock::MotionSetX(_)
-            | ScratchBlock::MotionSetY(_) => true,
+            | ScratchBlock::MotionSetY(_) => WillRefresh::Indirect,
         }
     }
 
@@ -317,6 +335,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionSetX(i)
             | ScratchBlock::MotionSetY(i)
             | ScratchBlock::ListPush(_, i)
+            | ScratchBlock::ControlWaitUntil(i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -440,6 +459,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionSetX(i)
             | ScratchBlock::MotionSetY(i)
             | ScratchBlock::ListPush(_, i)
+            | ScratchBlock::ControlWaitUntil(i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -511,4 +531,13 @@ impl ScratchBlock {
         }
         on_block(self);
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WillRefresh {
+    #[default]
+    No = 0,
+    Indirect = 1,
+    MaybeDirect = 2,
+    DefinitelyDirect = 3,
 }

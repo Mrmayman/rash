@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use crate::{
     ListId, ProjectBuilder, Ptr, ScratchBlock, ScratchObject,
+    compiler::WillRefresh,
     effects::{CallSiteInfo, Effects, SkipFlags, VarTypeChecked, VariableWrite, analyze},
     runtime::{CustomBlock, CustomBlockId, MaybeCompiled},
 };
@@ -563,9 +564,17 @@ fn inline_inner<W, T>(
         };
 
         // --- Can we inline? ---
-        let performs_refresh = s.blocks.iter().any(ScratchBlock::could_trigger_refresh);
+        let performs_refresh = s
+            .blocks
+            .iter()
+            .map(ScratchBlock::could_trigger_refresh)
+            .max()
+            .unwrap_or_default();
 
-        if is_screen_refresh && performs_refresh && info.num_args > 0 {
+        if is_screen_refresh
+            && let WillRefresh::MaybeDirect | WillRefresh::DefinitelyDirect = performs_refresh
+            && info.num_args > 0
+        {
             continue;
         }
 
