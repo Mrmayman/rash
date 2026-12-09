@@ -1,5 +1,7 @@
 use std::cmp::Ordering;
 
+use rash_core::RotationStyle;
+
 use crate::{
     Input, Ptr,
     effects::{SkipFlags, VarTypeChecked, VariableWrite},
@@ -109,6 +111,7 @@ pub enum ScratchBlock {
     MotionSetY(Input),
     MotionGetX,
     MotionGetY,
+    MotionSetRotationStyle(RotationStyle),
 
     LooksSetShown(bool),
     SensingDaysSince2000,
@@ -217,6 +220,7 @@ impl ScratchBlock {
             | ScratchBlock::LocalsWith(_, _)
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListPush(_, _)
+            | ScratchBlock::MotionSetRotationStyle(_)
             | ScratchBlock::LogPrint(_) => None,
         }
     }
@@ -312,6 +316,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionGoToXY(_, _)
             | ScratchBlock::MotionChangeX(_)
             | ScratchBlock::MotionChangeY(_)
+            | ScratchBlock::MotionSetRotationStyle(_)
             | ScratchBlock::MotionSetX(_)
             | ScratchBlock::MotionSetY(_) => WillRefresh::Indirect,
         }
@@ -445,6 +450,7 @@ impl ScratchBlock {
             | ScratchBlock::ListLength(_)
             | ScratchBlock::SensingMouseX
             | ScratchBlock::SensingMouseY
+            | ScratchBlock::MotionSetRotationStyle(_)
             | ScratchBlock::VarRead(_) => {}
         }
     }
@@ -576,6 +582,7 @@ impl ScratchBlock {
             | ScratchBlock::ListLength(_)
             | ScratchBlock::SensingMouseX
             | ScratchBlock::SensingMouseY
+            | ScratchBlock::MotionSetRotationStyle(_)
             | ScratchBlock::VarRead(_) => {}
         }
         on_block(self);

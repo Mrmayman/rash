@@ -1,11 +1,4 @@
-use rash_core::RunState;
-
-declare_module!("sensing.rs", 9, mouse_down, days_since_2000);
-
-pub unsafe extern "C" fn mouse_down(this: *const RunState) -> i64 {
-    let this = unsafe { &*this };
-    i64::from(this.mouse_down())
-}
+declare_module!("sensing.rs", 9, days_since_2000);
 
 pub extern "C" fn days_since_2000() -> f64 {
     // Seconds between Unix epoch (1970-01-01) and 2000-01-01 UTC

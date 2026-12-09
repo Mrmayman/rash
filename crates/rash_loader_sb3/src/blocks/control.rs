@@ -49,24 +49,20 @@ pub fn forever(b: &Block, ctx: &mut CompileContext<'_>) -> Result<ScratchBlock, 
 
 pub fn stop(b: &Block) -> Result<ScratchBlock, RashError<Sb3ErrorKind>> {
     const F: &str = "control::stop";
-    let stop_option = b
+    let option = &b
         .fields
         .stop_option
-        .as_deref()
+        .as_ref()
         .ok_or(RashError::field_not_found("b.fields.STOP_OPTION"))
-        .trace(F)?;
-    let option = stop_option
-        .first()
-        .ok_or(RashError::field_not_found("b.fields.STOP_OPTION[0]"))
-        .trace(F)?;
-    let s = option.as_str();
+        .trace(F)?
+        .0;
 
-    if s == Some("this script") {
+    if option == "this script" {
         Ok(ScratchBlock::ControlStopThisScript)
-    } else if s == Some("all") {
+    } else if option == "all" {
         println!("TODO: Stop all");
         Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))
-    } else if s == Some("other scripts in sprite") {
+    } else if option == "other scripts in sprite" {
         println!("TODO: Stop other scripts in sprite");
         Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))
     } else {

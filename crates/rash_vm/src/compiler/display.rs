@@ -33,6 +33,9 @@ impl ScratchBlock {
                 format!("{ptr:?}.index_of({})", input.format(0))
             }
             ScratchBlock::ListRead(ptr, input) => format!("{ptr:?}[{}]", input.format(0)),
+            ScratchBlock::MotionSetRotationStyle(style) => {
+                format!("motion.set_rotation_style({})", style.to_scratch_str())
+            }
             ScratchBlock::LocalsGet(n) => format!("l{n}"),
             ScratchBlock::ControlWaitUntil(i) => func_call_inner("wait_until", &[i]),
             ScratchBlock::OpAdd(input, input1) => op_inner("+", input, input1),

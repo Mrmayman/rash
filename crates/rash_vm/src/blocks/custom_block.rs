@@ -102,13 +102,14 @@ impl Compiler<'_> {
             self.call_function(
                 builder,
                 callbacks::custom_block::CALL_NO_SCREEN_REFRESH,
-                &[I64, I64, I64, I64],
+                &[I64, I64, I64, I64, I64],
                 &[],
                 &[
                     slot_ptr,
                     custom_block_id,
                     self.jit_args.script_ptr,
                     self.jit_args.runstate_ptr,
+                    self.jit_args.sprite_data,
                 ],
             );
         }

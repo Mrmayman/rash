@@ -7,7 +7,7 @@ use std::{
 
 use json::{Block, JsonBlock, JsonStruct};
 
-use rash_core::{CostumeStore, SpriteLoadData};
+use rash_core::{CostumeStore, RotationStyle, SpriteLoadData};
 use rash_vm::{
     Input, ListId, Ptr, ScratchBlock, ScratchObject, data_types,
     error::{ErrorConvert, RashError, Trace},
@@ -92,6 +92,11 @@ impl<R: Read + Seek> ProjectLoader<R> {
                 size: sprite_json.size.unwrap_or(100.0),
                 costume,
                 shown: sprite_json.visible.unwrap_or(true),
+                direction: sprite_json.direction.unwrap_or(90.0),
+                rotation_style: sprite_json
+                    .rotation_style
+                    .as_deref()
+                    .map_or(RotationStyle::AllAround, RotationStyle::from_scratch_str),
             };
 
             state_map.insert(id, state);
@@ -348,6 +353,16 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         }
         "motion_xposition" => Ok(ScratchBlock::MotionGetX),
         "motion_yposition" => Ok(ScratchBlock::MotionGetY),
+        "motion_setrotationstyle" => {
+            let style = b
+                .fields
+                .style
+                .as_ref()
+                .ok_or(RashError::field_not_found("self.fields.style"))
+                .trace("Block::compile.motion_setrotationstyle")?;
+            let style = RotationStyle::from_scratch_str(&style.0);
+            Ok(ScratchBlock::MotionSetRotationStyle(style))
+        }
         "looks_show" => Ok(ScratchBlock::LooksSetShown(true)),
         "looks_hide" => Ok(ScratchBlock::LooksSetShown(false)),
         "control_if" => control::c_if(b, ctx),

@@ -4,6 +4,8 @@
 
 mod costumes;
 pub use costumes::{CostumeStore, RawCostumeData};
+mod rotation;
+pub use rotation::{RotationStyle, wrap_direction};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -22,81 +24,84 @@ pub struct CostumeId(pub i32);
 #[derive(Debug, Clone, Default)]
 #[repr(C)]
 pub struct RunState {
-    mouse: MouseState, // ABI
-    sprites: Vec<(SpriteId, SpriteData)>,
+    #[deprecated = "Use the mouse methods instead"]
+    pub mouse: MouseState, // ABI
+    pub sprites: Vec<SpriteData>,
 }
 
 impl RunState {
     #[must_use]
-    pub fn with_sprites(sprites: Vec<(SpriteId, SpriteData)>) -> Self {
+    pub fn with_sprites(sprites: Vec<SpriteData>) -> Self {
         Self {
             sprites,
+            #[allow(deprecated)]
             mouse: MouseState::default(),
         }
     }
 
     pub fn generate_shader_buffer(&self) -> Vec<ShaderState> {
-        self.sprites.iter().map(|n| n.1.graphics).collect()
+        self.sprites.iter().map(|n| n.graphics).collect()
     }
 
     // TODO: Implement Pen trails
     pub fn go_to(&mut self, id: SpriteId, x: f32, y: f32) {
-        let state = &mut self.sprites[id.0 as usize].1;
+        let state = &mut self.sprites[id.0 as usize];
         state.graphics.x = x;
         state.graphics.y = y;
     }
 
+    // TODO: Implement Pen trails
     pub fn set_x(&mut self, id: SpriteId, x: f32) {
-        let state = &mut self.sprites[id.0 as usize].1;
+        let state = &mut self.sprites[id.0 as usize];
         state.graphics.x = x;
     }
 
+    // TODO: Implement Pen trails
     pub fn set_y(&mut self, id: SpriteId, y: f32) {
-        let state = &mut self.sprites[id.0 as usize].1;
+        let state = &mut self.sprites[id.0 as usize];
         state.graphics.y = y;
     }
 
-    pub fn get_x(&self, id: SpriteId) -> f32 {
-        let state = &self.sprites[id.0 as usize].1;
-        state.graphics.x
-    }
-
-    pub fn get_y(&self, id: SpriteId) -> f32 {
-        let state = &self.sprites[id.0 as usize].1;
-        state.graphics.y
-    }
-
+    // TODO: Implement Pen trails
     pub fn change_x(&mut self, id: SpriteId, x: f32) {
-        let state = &mut self.sprites[id.0 as usize].1;
+        let state = &mut self.sprites[id.0 as usize];
         state.graphics.x += x;
     }
 
+    // TODO: Implement Pen trails
     pub fn change_y(&mut self, id: SpriteId, y: f32) {
-        let state = &mut self.sprites[id.0 as usize].1;
+        let state = &mut self.sprites[id.0 as usize];
         state.graphics.y += y;
     }
 
-    pub fn set_shown(&mut self, id: SpriteId, shown: bool) {
-        let state = &mut self.sprites[id.0 as usize].1;
-        state.graphics.shown = i32::from(shown);
+    pub fn set_direction(&mut self, id: SpriteId, direction: f32) {
+        if !direction.is_finite() {
+            return;
+        }
+        let state = &mut self.sprites[id.0 as usize];
+        state.graphics.direction = wrap_direction(direction);
     }
 
     // TODO: "When clicked" events
+    #[allow(deprecated)]
     pub fn on_left_click(&mut self, pressed: bool) {
         self.mouse.clicked = pressed;
     }
 
     #[inline]
+    #[allow(deprecated)]
     pub fn mouse_down(&self) -> bool {
         self.mouse.clicked
     }
 
+    #[allow(deprecated)]
     pub fn set_mouse_position(&mut self, x: f32, y: f32) {
         self.mouse.x = x;
         self.mouse.y = y;
     }
 
     #[inline]
+    #[allow(deprecated)]
     pub fn get_mouse_position(&self) -> (f32, f32) {
         (self.mouse.x, self.mouse.y)
     }
@@ -104,20 +109,19 @@ impl RunState {
 
 #[derive(Debug, Clone, Default)]
 #[repr(C)]
-struct MouseState {
-    x: f32, // ABI
-    y: f32, // ABI
-    clicked: bool,
+pub struct MouseState {
+    pub x: f32,        // ABI
+    pub y: f32,        // ABI
+    pub clicked: bool, // ABI
 }
 
 const _E: () = {
     assert!(std::mem::size_of::<ShaderState>() == 16 * 4);
 };
 
-// WARNING: If you change this,
-// update the shader-side definition too in
-// `crates/rash_render/src/shader.wgsl`
-/// The graphical state of each sprite. Passed to the shader.
+// WARNING: If you change this, update the shader-side definition too in
+// `crates/rash_render/src/shader.wgsl` as well as any field accesses in
+// `crates/rash_vm/src/compiler/mod.rs`
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ShaderState {
@@ -132,8 +136,14 @@ pub struct ShaderState {
     pub center_y: f32,
 
     pub shown: i32,
+    /// The sprite's direction in degrees, wrapped to `[-180, 180]`.
+    ///
+    /// Only write the result of [`wrap_direction`] to this field, otherwise the shader will misbehave.
+    pub direction: f32,
+    /// The sprite's [`RotationStyle`], stored as its `i32` discriminant.
+    pub rotation_style: i32,
     /// Ignored, just do `[0; _]`
-    pub padding: [i32; 7],
+    pub padding: [i32; 5],
 }
 
 impl Default for ShaderState {
@@ -148,6 +158,8 @@ impl Default for ShaderState {
             center_x: 0.0,
             center_y: 0.0,
             shown: 1,
+            direction: 90.0,
+            rotation_style: RotationStyle::AllAround as i32,
             padding: [0; _],
         }
     }
@@ -155,8 +167,9 @@ impl Default for ShaderState {
 
 /// The global state of each sprite at runtime.
 #[derive(Clone, Debug, Default)]
+#[repr(C)]
 pub struct SpriteData {
-    pub graphics: ShaderState,
+    pub graphics: ShaderState, // ABI
 }
 
 /// Info of a sprite loaded from disk.
@@ -171,4 +184,6 @@ pub struct SpriteLoadData {
     pub size: f64,
     pub costume: CostumeId,
     pub shown: bool,
+    pub direction: f64,
+    pub rotation_style: RotationStyle,
 }

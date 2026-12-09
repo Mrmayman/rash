@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    mem::offset_of,
+};
 
 use bimap::BiHashMap;
 use cranelift::{
@@ -7,7 +10,7 @@ use cranelift::{
             AbiParam, ExtFuncData, ExternalName, FuncRef, MemFlagsData, SigRef, StackSlot, Type,
             UserExternalName, UserExternalNameRef,
             condcodes::IntCC,
-            types::{F32, I32},
+            types::{F32, I8, I32},
         },
         isa::CallConv,
     },
@@ -21,7 +24,7 @@ use ecow::EcoString;
 use crate::{
     callbacks::{
         self,
-        external::{looks, motion, sensing},
+        external::{motion, sensing},
     },
     compiler::lists::ListManager,
     constant_set::ConstantMap,
@@ -32,7 +35,7 @@ use crate::{
     runtime::CustomBlockId,
     variable_storage::{GenericVarStore, SsaVarStore, VarStore, VariableSlot},
 };
-use rash_core::SpriteId;
+use rash_core::{MouseState, RunState, ShaderState, SpriteData, SpriteId};
 
 mod block;
 pub mod lists;
@@ -431,44 +434,31 @@ impl<'a> Compiler<'a> {
                 );
             }
             ScratchBlock::MotionGetX => {
-                let id = self.constants.get_int(self.sprite_id.0, builder);
-
-                let inst = self.call_function(
-                    builder,
-                    motion::C_GET_X,
-                    &[I64, I64],
-                    &[F64],
-                    &[self.jit_args.runstate_ptr, id],
-                );
-
-                let val = builder.inst_results(inst)[0];
-                return Some(ScratchValue::Num(val));
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, x);
+                let x = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let x = builder.ins().fpromote(F64, x);
+                return Some(ScratchValue::Num(x));
             }
             ScratchBlock::MotionGetY => {
-                let id = self.constants.get_int(self.sprite_id.0, builder);
-
-                let inst = self.call_function(
-                    builder,
-                    motion::C_GET_Y,
-                    &[I64, I64],
-                    &[F64],
-                    &[self.jit_args.runstate_ptr, id],
-                );
-
-                let val = builder.inst_results(inst)[0];
-                return Some(ScratchValue::Num(val));
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, y);
+                let y = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let y = builder.ins().fpromote(F64, y);
+                return Some(ScratchValue::Num(y));
             }
             ScratchBlock::LooksSetShown(shown) => {
-                let id = self.constants.get_int(self.sprite_id.0, builder);
-                let shown = self.constants.get_int(i64::from(*shown), builder);
+                let shown = builder.ins().iconst(I32, *shown as i64);
+                let ptr = self.jit_args.sprite_data;
 
-                self.call_function(
-                    builder,
-                    looks::C_SET_SHOWN,
-                    &[I64, I64, I64],
-                    &[],
-                    &[self.jit_args.runstate_ptr, id, shown],
-                );
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, shown);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), shown, ptr, offset as i32);
             }
             ScratchBlock::SensingDaysSince2000 => {
                 let inst = self.call_function(builder, sensing::DAYS_SINCE_2000, &[], &[F64], &[]);
@@ -476,15 +466,14 @@ impl<'a> Compiler<'a> {
                 return Some(ScratchValue::Num(val));
             }
             ScratchBlock::SensingMouseDown => {
-                let inst = self.call_function(
-                    builder,
-                    sensing::MOUSE_DOWN,
-                    &[I64],
-                    &[I64],
-                    &[self.jit_args.runstate_ptr],
-                );
-                let val = builder.inst_results(inst)[0];
-                return Some(ScratchValue::Bool(val));
+                let ptr = self.jit_args.runstate_ptr;
+                #[allow(deprecated)]
+                let offset = offset_of!(RunState, mouse) + offset_of!(MouseState, clicked);
+                let clicked = builder
+                    .ins()
+                    .load(I8, MemFlagsData::new(), ptr, offset as i32);
+                let clicked = builder.ins().uextend(I64, clicked);
+                return Some(ScratchValue::Bool(clicked));
             }
             ScratchBlock::ListClear(l) => {
                 self.list_clear(builder, *l);
@@ -513,18 +502,35 @@ impl<'a> Compiler<'a> {
             }
             ScratchBlock::SensingMouseX => {
                 let ptr = self.jit_args.runstate_ptr;
-                let x = builder.ins().load(F32, MemFlagsData::new(), ptr, 0);
+                #[allow(deprecated)]
+                let offset = offset_of!(RunState, mouse) + offset_of!(MouseState, x);
+                let x = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
                 let x = builder.ins().fpromote(F64, x);
                 return Some(ScratchValue::Num(x));
             }
             ScratchBlock::SensingMouseY => {
                 let ptr = self.jit_args.runstate_ptr;
-                let y = builder.ins().load(F32, MemFlagsData::new(), ptr, 4);
+                #[allow(deprecated)]
+                let offset = offset_of!(RunState, mouse) + offset_of!(MouseState, y);
+                let y = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
                 let y = builder.ins().fpromote(F64, y);
                 return Some(ScratchValue::Num(y));
             }
             ScratchBlock::ListRead(l, index) => {
                 return Some(self.list_read_generic(builder, *l, index));
+            }
+            ScratchBlock::MotionSetRotationStyle(style) => {
+                let style = builder.ins().iconst(I32, *style as i64);
+                let ptr = self.jit_args.sprite_data;
+                let offset =
+                    offset_of!(SpriteData, graphics) + offset_of!(ShaderState, rotation_style);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), style, ptr, offset as i32);
             }
         }
         None

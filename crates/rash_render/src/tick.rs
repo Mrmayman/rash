@@ -80,8 +80,8 @@ impl Renderer {
                 let costume = self.textures.get(costume_id.0 as usize).unwrap();
                 render_pass.set_bind_group(1, &costume.bind_group, &[]);
 
-                let i = i.0 as u32 * 6;
-                render_pass.draw(i..(i + 6), 0..1);
+                let i = i.0 as u32 * 4;
+                render_pass.draw(i..(i + 4), 0..1);
             }
         }
 

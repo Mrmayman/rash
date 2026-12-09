@@ -2,7 +2,7 @@ use crate::{
     data_types::ScratchObject,
     runtime::{CustomBlockId, JumpId, MaybeCompiled, ScratchThread, SpawnableScripts},
 };
-use rash_core::RunState;
+use rash_core::{RunState, SpriteData};
 
 declare_module!(
     "custom_block.rs",
@@ -23,6 +23,7 @@ pub unsafe extern "C" fn call_no_screen_refresh(
     id: i64,
     scripts: *const SpawnableScripts,
     graphics: *mut RunState,
+    sprite_state: *mut SpriteData,
 ) {
     debug_assert!(!arg_buffer.is_null());
     debug_assert!(!scripts.is_null());
@@ -60,6 +61,7 @@ pub unsafe extern "C" fn call_no_screen_refresh(
                 graphics,
                 0,
                 &raw mut child_thread,
+                sprite_state,
             )
         };
     }

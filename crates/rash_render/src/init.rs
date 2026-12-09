@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use rash_core::{CostumeStore, RunState, ShaderState, SpriteData, SpriteId, SpriteLoadData};
+use rash_core::{
+    CostumeStore, RunState, ShaderState, SpriteData, SpriteId, SpriteLoadData, wrap_direction,
+};
 use wgpu::util::DeviceExt;
 
 use crate::WindowSize;
@@ -145,23 +147,24 @@ impl Renderer {
 
         let textures = load_textures(device, queue, costumes, &costume_layout);
 
-        let mut sprites: Vec<(SpriteId, SpriteData)> = sprite_load_info
-            .iter()
-            .map(|(id, sprite_info)| {
-                let costume = textures.get(sprite_info.costume.0 as usize).unwrap();
-                let graphics = graphics(sprite_info, costume);
-                (*id, SpriteData { graphics })
-            })
-            .collect();
-
-        sprites.sort_by_key(|(id, _)| id.0);
+        let mut sprite_load_info: Vec<_> = sprite_load_info.iter().collect();
+        sprite_load_info.sort_by_key(|(id, _)| id.0);
         assert!(
-            sprites
+            sprite_load_info
                 .iter()
                 .enumerate()
                 .all(|(index, (id, _))| id.0 as usize == index),
             "Sprite IDs must be contiguous and map directly to their Vec indices"
         );
+
+        let sprites: Vec<SpriteData> = sprite_load_info
+            .iter()
+            .map(|(_, sprite_info)| {
+                let costume = textures.get(sprite_info.costume.0 as usize).unwrap();
+                let graphics = graphics(sprite_info, costume);
+                SpriteData { graphics }
+            })
+            .collect();
 
         Self {
             render_pipeline,
@@ -262,10 +265,10 @@ fn create_render_pipeline(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         }),
         primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
             strip_index_format: None,
             front_face: wgpu::FrontFace::Ccw,
-            cull_mode: Some(wgpu::Face::Back),
+            cull_mode: None,
             // Setting this to anything other than Fill requires Features::NON_FILL_POLYGON_MODE
             polygon_mode: wgpu::PolygonMode::Fill,
             // Requires Features::DEPTH_CLIP_CONTROL
@@ -291,6 +294,12 @@ fn graphics(sprite_info: &SpriteLoadData, costume_info: &Texture) -> ShaderState
         center_x: costume_info.rotation_center_x as f32,
         center_y: costume_info.rotation_center_y as f32,
         shown: i32::from(sprite_info.shown),
+        direction: if sprite_info.direction.is_finite() {
+            wrap_direction(sprite_info.direction as f32)
+        } else {
+            90.0
+        },
+        rotation_style: sprite_info.rotation_style as i32,
         padding: [0; _],
     }
 }

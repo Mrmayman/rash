@@ -639,15 +639,18 @@ impl ScratchThread {
             }
         }
 
+        let state_raw = &raw mut *state;
+        let sprite_state = &raw mut state.sprites[self.sprite_id.0 as usize];
         let result = unsafe {
             (self.func)(
                 self.jumped_point,
                 &raw mut self.stack_repeat,
                 self.arguments.as_ptr(),
                 scripts,
-                state,
+                state_raw,
                 u8::from(self.is_screen_refresh),
                 &raw mut self.child_thread,
+                sprite_state,
             )
         };
         self.jumped_point = result;

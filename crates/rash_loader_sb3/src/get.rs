@@ -57,8 +57,13 @@ pub fn variable_field(b: &Block) -> Result<&str, Sb3Error> {
 
 pub fn list_field(b: &Block) -> Result<&str, Sb3Error> {
     const F: &str = "get::list_field";
-    let list = get_idx_array(b.fields.list.as_ref(), 1, "b.fields.LIST").trace(F)?;
-    expect_str(list, "b.fields.LIST").trace(F)
+    Ok(&b
+        .fields
+        .list
+        .as_ref()
+        .ok_or(RashError::field_not_found("b.fields.LIST"))
+        .trace(F)?
+        .1)
 }
 
 pub fn object(b: &Block, ctx: &mut CompileContext, name: &str) -> Result<Input, Sb3Error> {

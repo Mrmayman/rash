@@ -7,12 +7,11 @@ use cranelift::{
         control::ControlPlane,
         ir::{
             ExternalName, Function, MemFlagsData, StackSlotData, StackSlotKind, UserFuncName,
-            types::{F64, I8},
+            types::F64,
         },
     },
     prelude::{
-        AbiParam, Block, Configurable, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC,
-        Signature,
+        Block, Configurable, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC,
         isa::{CallConv, TargetIsa},
         settings,
         types::I64,
@@ -54,8 +53,9 @@ pub fn compile(
     arg_types: &[VariableWrite],
 ) -> (ScratchThread, Vec<EcoString>) {
     let isa = get_isa();
-
-    let (mut func, call_conv) = create_function(&*isa);
+    let call_conv = CallConv::triple_default(isa.triple());
+    let mut func =
+        Function::with_name_signature(UserFuncName::default(), JitArgs::get_signature(call_conv));
     let func_map = declare_callbacks(&mut func);
     let mut func_ctx = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut func, &mut func_ctx);
@@ -267,23 +267,6 @@ pub fn get_isa() -> Arc<dyn TargetIsa> {
     //     Err(err) => panic!("Error looking up target: {err}"),
     //     Ok(isa_builder) => isa_builder.finish(flags).unwrap(),
     // }
-}
-
-fn create_function(isa: &dyn TargetIsa) -> (Function, CallConv) {
-    let call_conv = CallConv::triple_default(isa.triple());
-    let mut sig = Signature::new(call_conv);
-    sig.params.push(AbiParam::new(I64)); // Jump ID
-    sig.params.push(AbiParam::new(I64)); // Repeat Stack
-    sig.params.push(AbiParam::new(I64)); // Args pointer
-    sig.params.push(AbiParam::new(I64)); // SpawnableScripts
-    sig.params.push(AbiParam::new(I64)); // RunState
-    sig.params.push(AbiParam::new(I8)); // Is Screen Refresh?
-    sig.params.push(AbiParam::new(I64)); // Child Thread (*mut Option<Box<ScratchThread>>)
-    sig.returns.push(AbiParam::new(I64));
-    (
-        Function::with_name_signature(UserFuncName::default(), sig),
-        call_conv,
-    )
 }
 
 pub fn prepare_buffer(code: &CompiledCode, buffer: &memmap2::MmapMut, func_map: &FuncMap) {

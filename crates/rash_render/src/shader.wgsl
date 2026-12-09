@@ -9,16 +9,21 @@ struct Sprite {
     center_pos: vec2<f32>,
 
     shown: u32,
+    direction: f32,
+    rotation_style: u32,
     // Padding
     p1: u32,
     p2: u32,
     p3: u32,
-    p4: vec4<u32>,
+    p4: u32,
+    p5: u32,
 }
 
 struct Global {
     global_resolution: vec2<f32>,
 }
+
+const DEG_TO_RAD: f32 = 3.141592653589793 / 180.0;
 
 @group(0) @binding(0) var<storage, read> sprite_state: array<Sprite>;
 @group(0) @binding(1) var<uniform> global_state: Global;
@@ -38,31 +43,49 @@ fn vs_main(
 ) -> VertexOutput {
     var out: VertexOutput;
 
-    var local_positions: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
+    var local_positions: array<vec2<f32>, 4> = array<vec2<f32>, 4>(
         vec2<f32>(-1.0, -1.0), // Bottom-left
         vec2<f32>( 1.0, -1.0), // Bottom-right
         vec2<f32>(-1.0,  1.0), // Top-left
-        vec2<f32>(-1.0,  1.0), // Top-left
-        vec2<f32>( 1.0, -1.0), // Bottom-right
         vec2<f32>( 1.0,  1.0)  // Top-right
     );
 
-    out.uv = (local_positions[in_vertex_index % 6] + 1.0) / 2.0;
+    let quad_position = local_positions[in_vertex_index % 4];
+    out.uv = (quad_position + 1.0) / 2.0;
     out.uv.y = 1.0 - out.uv.y;
 
     let global_resolution = global_state.global_resolution;
 
-    let sprite: Sprite = sprite_state[in_vertex_index / 6];
-    let sprite_center_pos_ = ((sprite.center_pos - (sprite.texture_size * 0.5)) / global_resolution);
-    let sprite_center_pos = vec2<f32>(-sprite_center_pos_.x, sprite_center_pos_.y);
+    let sprite: Sprite = sprite_state[in_vertex_index / 4];
+    let half_texture = sprite.texture_size * 0.5;
+    let center_offset = vec2<f32>(
+        -(sprite.center_pos.x - half_texture.x),
+        sprite.center_pos.y - half_texture.y
+    );
+    let local_position: vec2<f32> = (quad_position * half_texture) + center_offset;
 
-    let local_position: vec2<f32> = (local_positions[in_vertex_index % 6]
-        * ((sprite.texture_size * 0.5) / global_resolution))
-        + sprite_center_pos;
+    var angle = 0.0;
+    var flip = 1.0;
+    if (sprite.rotation_style == 0u) {
+        // All around: rotate clockwise by (direction - 90) degrees.
+        angle = (sprite.direction - 90.0) * DEG_TO_RAD;
+    } else if (sprite.rotation_style == 1u && sprite.direction < 0.0) {
+        // Left-right: never rotate, but mirror when facing left.
+        flip = -1.0;
+    }
 
-    let world_position: vec2<f32> =
-        (local_position * sprite.size / 100.0)
-        + (sprite.pos * 2.0 / global_resolution);
+    let cos_a = cos(angle);
+    let sin_a = sin(angle);
+    let rotated_position = vec2<f32>(
+        local_position.x * cos_a + local_position.y * sin_a,
+        -local_position.x * sin_a + local_position.y * cos_a
+    );
+    let flipped_position = vec2<f32>(rotated_position.x * flip, rotated_position.y);
+
+    let world_position: vec2<f32> = (
+        (flipped_position * (sprite.size / 100.0))
+        + (sprite.pos * 2.0)
+    ) / global_resolution;
 
     out.clip_position = vec4<f32>(world_position, 0.0, 1.0);
     return out;

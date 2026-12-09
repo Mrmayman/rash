@@ -117,7 +117,7 @@ pub struct Block {
 pub struct BlockFields {
     #[serde(rename = "STOP_OPTION")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stop_option: Option<Vec<Value>>,
+    pub stop_option: Option<(String, ())>,
     #[serde(rename = "VARIABLE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variable: Option<Vec<Value>>,
@@ -129,7 +129,10 @@ pub struct BlockFields {
     pub value: Option<Value>,
     #[serde(rename = "LIST")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub list: Option<Vec<Value>>,
+    pub list: Option<(String, String)>,
+    #[serde(rename = "STYLE")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<(String, ())>,
     #[serde(flatten)]
     pub others: BTreeMap<String, Value>,
 }
