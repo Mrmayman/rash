@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Seek},
     path::Path,
 };
@@ -181,6 +181,8 @@ struct CompileContext<'a> {
 
     custom_block_defs: HashMap<String, CustomBlockDef>,
     custom_block_num: &'a mut usize,
+    custom_block_defined: HashSet<CustomBlockId>,
+    custom_block_used: HashMap<CustomBlockId, usize>,
 
     current_custom_block: Option<String>,
 }
@@ -368,6 +370,7 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         "sensing_mousey" => Ok(ScratchBlock::SensingMouseY),
         "procedures_call" => {
             let block = ctx.get_custom_block(b)?;
+            ctx.custom_block_used.insert(block.id, block.args.len());
 
             let args: Result<Vec<Input>, Sb3Error> = block
                 .args
