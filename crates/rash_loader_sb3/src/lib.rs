@@ -363,6 +363,26 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             let style = RotationStyle::from_scratch_str(&style.0);
             Ok(ScratchBlock::MotionSetRotationStyle(style))
         }
+        "motion_pointindirection" => {
+            let direction =
+                get::object(b, ctx, "DIRECTION").trace("Block::compile.motion_pointindirection")?;
+            Ok(ScratchBlock::MotionSetDirection(direction))
+        }
+        "motion_turnright" => {
+            let direction =
+                get::object(b, ctx, "DEGREES").trace("Block::compile.motion_turnright")?;
+            Ok(ScratchBlock::MotionTurnCw(direction))
+        }
+        "motion_turnleft" => {
+            let direction =
+                get::object(b, ctx, "DEGREES").trace("Block::compile.motion_turnleft")?;
+            Ok(ScratchBlock::MotionTurnCcw(direction))
+        }
+        "motion_movesteps" => {
+            let steps = get::object(b, ctx, "STEPS").trace("Block::compile.motion_movesteps")?;
+            Ok(ScratchBlock::MotionMoveSteps(steps))
+        }
+        "motion_direction" => Ok(ScratchBlock::MotionGetDirection),
         "looks_show" => Ok(ScratchBlock::LooksSetShown(true)),
         "looks_hide" => Ok(ScratchBlock::LooksSetShown(false)),
         "control_if" => control::c_if(b, ctx),

@@ -95,8 +95,9 @@ impl Target {
     }
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Clone)]
 pub struct Block {
+    // Don't forget to update the debug impl!
     pub opcode: String,
     pub next: Option<String>,
     pub parent: Option<String>,
@@ -113,8 +114,38 @@ pub struct Block {
     pub y: Option<f64>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+impl Debug for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("Block");
+        s.field("opcode", &self.opcode);
+        if let Some(parent) = &self.parent {
+            s.field("parent", parent);
+        }
+        if let Some(next) = &self.next {
+            s.field("next", next);
+        }
+        if let Some(mutation) = &self.mutation {
+            s.field("mutation", mutation);
+        }
+        if let Some(x) = &self.x {
+            s.field("x", x);
+        }
+        if let Some(y) = &self.y {
+            s.field("y", y);
+        }
+        s.field("next", &self.next)
+            .field("parent", &self.parent)
+            .field("inputs", &self.inputs)
+            .field("fields", &self.fields)
+            .field("shadow", &self.shadow)
+            .field("top_level", &self.top_level)
+            .finish()
+    }
+}
+
+#[derive(Deserialize, Clone)]
 pub struct BlockFields {
+    // Don't forget to update the Debug impl!
     #[serde(rename = "STOP_OPTION")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_option: Option<(String, ())>,
@@ -135,6 +166,31 @@ pub struct BlockFields {
     pub style: Option<(String, ())>,
     #[serde(flatten)]
     pub others: BTreeMap<String, Value>,
+}
+
+impl Debug for BlockFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("BlockFields");
+        if let Some(stop_option) = &self.stop_option {
+            s.field("stop_option", stop_option);
+        }
+        if let Some(variable) = &self.variable {
+            s.field("variable", variable);
+        }
+        if let Some(operator) = &self.operator {
+            s.field("operator", operator);
+        }
+        if let Some(value) = &self.value {
+            s.field("value", value);
+        }
+        if let Some(list) = &self.list {
+            s.field("list", list);
+        }
+        if let Some(style) = &self.style {
+            s.field("style", style);
+        }
+        s.field("others", &self.others).finish()
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -82,6 +82,14 @@ impl RunState {
         state.graphics.direction = wrap_direction(direction);
     }
 
+    // TODO: Implement Pen trails
+    pub fn move_steps(&mut self, id: SpriteId, steps: f32) {
+        let state = &mut self.sprites[id.0 as usize].graphics;
+        let radians = state.direction.to_radians();
+        state.x += steps * radians.sin();
+        state.y += steps * radians.cos();
+    }
+
     // TODO: "When clicked" events
     #[allow(deprecated)]
     pub fn on_left_click(&mut self, pressed: bool) {

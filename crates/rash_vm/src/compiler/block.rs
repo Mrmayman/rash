@@ -111,6 +111,11 @@ pub enum ScratchBlock {
     MotionSetY(Input),
     MotionGetX,
     MotionGetY,
+    MotionGetDirection,
+    MotionSetDirection(Input),
+    MotionTurnCw(Input),
+    MotionTurnCcw(Input),
+    MotionMoveSteps(Input),
     MotionSetRotationStyle(RotationStyle),
 
     LooksSetShown(bool),
@@ -170,6 +175,7 @@ impl ScratchBlock {
             | ScratchBlock::OpTan(_)
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY
+            | ScratchBlock::MotionGetDirection
             | ScratchBlock::SensingDaysSince2000
             | ScratchBlock::SensingMouseX
             | ScratchBlock::SensingMouseY
@@ -221,6 +227,10 @@ impl ScratchBlock {
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListPush(_, _)
             | ScratchBlock::MotionSetRotationStyle(_)
+            | ScratchBlock::MotionSetDirection(_)
+            | ScratchBlock::MotionTurnCw(_)
+            | ScratchBlock::MotionTurnCcw(_)
+            | ScratchBlock::MotionMoveSteps(_)
             | ScratchBlock::LogPrint(_) => None,
         }
     }
@@ -276,7 +286,8 @@ impl ScratchBlock {
             | ScratchBlock::SensingMouseX
             | ScratchBlock::SensingMouseY
             | ScratchBlock::MotionGetX
-            | ScratchBlock::MotionGetY => WillRefresh::No,
+            | ScratchBlock::MotionGetY
+            | ScratchBlock::MotionGetDirection => WillRefresh::No,
 
             ScratchBlock::ControlIf(_, blocks)
             | ScratchBlock::ControlRepeatUntil(_, blocks)
@@ -317,6 +328,10 @@ impl ScratchBlock {
             | ScratchBlock::MotionChangeX(_)
             | ScratchBlock::MotionChangeY(_)
             | ScratchBlock::MotionSetRotationStyle(_)
+            | ScratchBlock::MotionSetDirection(_)
+            | ScratchBlock::MotionTurnCw(_)
+            | ScratchBlock::MotionTurnCcw(_)
+            | ScratchBlock::MotionMoveSteps(_)
             | ScratchBlock::MotionSetX(_)
             | ScratchBlock::MotionSetY(_) => WillRefresh::Indirect,
         }
@@ -379,6 +394,10 @@ impl ScratchBlock {
             | ScratchBlock::ListContains(_, i)
             | ScratchBlock::ListIndexOf(_, i)
             | ScratchBlock::ListRead(_, i)
+            | ScratchBlock::MotionSetDirection(i)
+            | ScratchBlock::MotionTurnCw(i)
+            | ScratchBlock::MotionTurnCcw(i)
+            | ScratchBlock::MotionMoveSteps(i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -441,6 +460,7 @@ impl ScratchBlock {
             | ScratchBlock::ScreenRefresh
             | ScratchBlock::MotionGetX
             | ScratchBlock::MotionGetY
+            | ScratchBlock::MotionGetDirection
             | ScratchBlock::LooksSetShown(_)
             | ScratchBlock::SensingDaysSince2000
             | ScratchBlock::LocalsGet(_)
@@ -511,6 +531,10 @@ impl ScratchBlock {
             | ScratchBlock::ListContains(_, i)
             | ScratchBlock::ListIndexOf(_, i)
             | ScratchBlock::ListRead(_, i)
+            | ScratchBlock::MotionSetDirection(i)
+            | ScratchBlock::MotionTurnCw(i)
+            | ScratchBlock::MotionTurnCcw(i)
+            | ScratchBlock::MotionMoveSteps(i)
             | ScratchBlock::OpRound(i)
             | ScratchBlock::OpAbs(i)
             | ScratchBlock::OpSqrt(i)
@@ -583,6 +607,7 @@ impl ScratchBlock {
             | ScratchBlock::SensingMouseX
             | ScratchBlock::SensingMouseY
             | ScratchBlock::MotionSetRotationStyle(_)
+            | ScratchBlock::MotionGetDirection
             | ScratchBlock::VarRead(_) => {}
         }
         on_block(self);

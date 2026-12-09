@@ -151,6 +151,19 @@ impl ScratchBlock {
                 "looks.hide()"
             }
             .to_owned(),
+            ScratchBlock::MotionGetDirection => "motion.direction".to_owned(),
+            ScratchBlock::MotionSetDirection(input) => {
+                format!("motion.direction = {}", input.format(0))
+            }
+            ScratchBlock::MotionTurnCw(input) => {
+                format!("motion.direction += {}", input.format(0))
+            }
+            ScratchBlock::MotionTurnCcw(input) => {
+                format!("motion.direction -= {}", input.format(0))
+            }
+            ScratchBlock::MotionMoveSteps(input) => {
+                format!("motion.move_steps({})", input.format(0))
+            }
         };
 
         format!("{}{out}", " ".repeat(indent * 4))

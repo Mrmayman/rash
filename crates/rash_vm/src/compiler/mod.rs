@@ -451,6 +451,53 @@ impl<'a> Compiler<'a> {
                 let y = builder.ins().fpromote(F64, y);
                 return Some(ScratchValue::Num(y));
             }
+            ScratchBlock::MotionGetDirection => {
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, direction);
+                let direction = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                return Some(ScratchValue::Num(builder.ins().fpromote(F64, direction)));
+            }
+            ScratchBlock::MotionSetDirection(input) => {
+                let direction = input.get_number(self, builder);
+                let direction = builder.ins().fdemote(F32, direction);
+                let direction = self.wrap_direction(builder, direction);
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, direction);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), direction, ptr, offset as i32);
+            }
+            ScratchBlock::MotionTurnCw(input) | ScratchBlock::MotionTurnCcw(input) => {
+                let amount = input.get_number(self, builder);
+                let amount = builder.ins().fdemote(F32, amount);
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, direction);
+                let current = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let direction = if matches!(block, ScratchBlock::MotionTurnCw(_)) {
+                    builder.ins().fadd(current, amount)
+                } else {
+                    builder.ins().fsub(current, amount)
+                };
+                let direction = self.wrap_direction(builder, direction);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), direction, ptr, offset as i32);
+            }
+            ScratchBlock::MotionMoveSteps(input) => {
+                let steps = input.get_number(self, builder);
+                let id = self.constants.get_int(self.sprite_id.0, builder);
+                self.call_function(
+                    builder,
+                    motion::C_MOVE_STEPS,
+                    &[I64, I64, F64],
+                    &[],
+                    &[self.jit_args.runstate_ptr, id, steps],
+                );
+            }
             ScratchBlock::LooksSetShown(shown) => {
                 let shown = builder.ins().iconst(I32, *shown as i64);
                 let ptr = self.jit_args.sprite_data;

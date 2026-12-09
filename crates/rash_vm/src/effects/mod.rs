@@ -559,6 +559,10 @@ impl CheckEffects for ScratchBlock {
             | ScratchBlock::MotionChangeY(input)
             | ScratchBlock::MotionSetX(input)
             | ScratchBlock::MotionSetY(input)
+            | ScratchBlock::MotionMoveSteps(input)
+            | ScratchBlock::MotionSetDirection(input)
+            | ScratchBlock::MotionTurnCcw(input)
+            | ScratchBlock::MotionTurnCw(input)
             | ScratchBlock::LogPrint(input)
             | ScratchBlock::OpRound(input)
             | ScratchBlock::OpStrLen(input)
@@ -690,6 +694,7 @@ impl CheckEffects for ScratchBlock {
             | ScratchBlock::SensingMouseX
             | ScratchBlock::SensingMouseY
             | ScratchBlock::MotionSetRotationStyle(_)
+            | ScratchBlock::MotionGetDirection
             | ScratchBlock::LocalsGet(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::SensingDaysSince2000 => Effects::new(),
