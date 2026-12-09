@@ -52,6 +52,7 @@ impl Compiler<'_> {
                         {
                             count += 1;
                         }
+                        true
                     },
                     true,
                 );

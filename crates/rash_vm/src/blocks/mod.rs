@@ -10,6 +10,7 @@ mod custom_block;
 mod list;
 mod op;
 mod var;
+pub use control::InlineJumpTarget;
 
 impl Compiler<'_> {
     pub fn call_function(

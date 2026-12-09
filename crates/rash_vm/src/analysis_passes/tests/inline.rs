@@ -270,6 +270,7 @@ fn has_call(flag: &MaybeCompiled) -> bool {
                 {
                     found = true;
                 }
+                true
             },
             false,
         );

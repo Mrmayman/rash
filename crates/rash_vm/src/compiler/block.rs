@@ -337,8 +337,8 @@ impl ScratchBlock {
         }
     }
 
-    pub fn walk(&self, on_block: &mut impl FnMut(&ScratchBlock), walk_inputs: bool) {
-        on_block(self);
+    pub fn walk(&self, on_block: &mut impl FnMut(&ScratchBlock) -> bool, walk_inputs: bool) {
+        let recurse = on_block(self);
         match self {
             ScratchBlock::ControlIf(i, blocks)
             | ScratchBlock::ControlRepeat(i, blocks)
@@ -348,8 +348,10 @@ impl ScratchBlock {
                 {
                     b.walk(on_block, walk_inputs);
                 }
-                for block in blocks {
-                    block.walk(on_block, walk_inputs);
+                if recurse {
+                    for block in blocks {
+                        block.walk(on_block, walk_inputs);
+                    }
                 }
             }
             ScratchBlock::LocalsWith(inputs, blocks) => {
@@ -360,13 +362,17 @@ impl ScratchBlock {
                         b.walk(on_block, walk_inputs);
                     }
                 }
-                for block in blocks {
-                    block.walk(on_block, walk_inputs);
+                if recurse {
+                    for block in blocks {
+                        block.walk(on_block, walk_inputs);
+                    }
                 }
             }
             ScratchBlock::ControlForever(blocks) => {
-                for block in blocks {
-                    block.walk(on_block, walk_inputs);
+                if recurse {
+                    for block in blocks {
+                        block.walk(on_block, walk_inputs);
+                    }
                 }
             }
             ScratchBlock::ControlIfElse(i, blocks1, blocks2) => {
@@ -375,11 +381,13 @@ impl ScratchBlock {
                 {
                     b.walk(on_block, walk_inputs);
                 }
-                for block in blocks1 {
-                    block.walk(on_block, walk_inputs);
-                }
-                for block in blocks2 {
-                    block.walk(on_block, walk_inputs);
+                if recurse {
+                    for block in blocks1 {
+                        block.walk(on_block, walk_inputs);
+                    }
+                    for block in blocks2 {
+                        block.walk(on_block, walk_inputs);
+                    }
                 }
             }
             ScratchBlock::VarSet(_, i)

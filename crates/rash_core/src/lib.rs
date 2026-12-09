@@ -6,6 +6,8 @@ mod costumes;
 pub use costumes::{CostumeStore, RawCostumeData};
 mod rotation;
 pub use rotation::{RotationStyle, wrap_direction};
+mod profiler;
+pub use profiler::Profiler;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -27,6 +29,7 @@ pub struct RunState {
     #[deprecated = "Use the mouse methods instead"]
     pub mouse: MouseState, // ABI
     pub sprites: Vec<SpriteData>,
+    pub profiler: Profiler,
 }
 
 impl RunState {
@@ -36,6 +39,7 @@ impl RunState {
             sprites,
             #[allow(deprecated)]
             mouse: MouseState::default(),
+            profiler: Profiler::new(),
         }
     }
 

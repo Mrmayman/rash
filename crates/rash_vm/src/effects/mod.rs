@@ -76,6 +76,17 @@ impl VarTypeChecked {
             VarTypeChecked::Object => size_of::<ScratchObject>(),
         }
     }
+
+    pub fn default_value(&self) -> Input {
+        match self {
+            VarTypeChecked::Number => ScratchObject::Number(0.0),
+            VarTypeChecked::Bool => ScratchObject::Bool(false),
+            VarTypeChecked::String | VarTypeChecked::Object => {
+                ScratchObject::String(EcoString::new())
+            }
+        }
+        .into()
+    }
 }
 
 impl From<VarType> for VarTypeChecked {
@@ -490,6 +501,32 @@ impl Effects {
                     ));
                 }
             }
+        }
+
+        param_values
+    }
+
+    pub fn preview_params(&self, vars: &dyn VarStore) -> Vec<(Ptr, VariableWrite)> {
+        let mut param_values = Vec::new();
+
+        for (ptr, ty) in &self.writes {
+            let original = vars.get_type(*ptr);
+            if !ty.direct {
+                continue;
+            }
+
+            let skip = ty.skip & original.skip;
+            let ty = if original.ty == ty.ty {
+                VariableWrite {
+                    ty: ty.ty,
+                    skip,
+                    direct: original.direct,
+                }
+            } else {
+                // Downgrade if it diverges
+                VariableWrite::default()
+            };
+            param_values.push((*ptr, ty));
         }
 
         param_values

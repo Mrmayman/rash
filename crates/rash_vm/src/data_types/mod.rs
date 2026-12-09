@@ -22,6 +22,11 @@ use crate::effects::{SkipFlags, VarType};
 #[cfg(test)]
 mod tests;
 
+// const _: () = {
+//     let [a, b] = unsafe { std::mem::transmute::<EcoString, [u64; 2]>(EcoString::new()) };
+//     assert!(a == 0 && b == 0, "empty string must be zero bytes");
+// };
+
 /// The enum variant data type used to represent dynamically typed
 /// objects in the interpreter.
 ///

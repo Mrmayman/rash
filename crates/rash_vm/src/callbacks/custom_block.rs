@@ -1,4 +1,5 @@
 use crate::{
+    config,
     data_types::ScratchObject,
     runtime::{CustomBlockId, JumpId, MaybeCompiled, ScratchThread, SpawnableScripts},
 };
@@ -27,6 +28,9 @@ pub unsafe extern "C" fn call_no_screen_refresh(
 ) {
     debug_assert!(!arg_buffer.is_null());
     debug_assert!(!scripts.is_null());
+
+    let h = config::profile_frame()
+        .then(|| unsafe { &*graphics }.profiler.start(&format!("call({id})")));
 
     let scripts = unsafe { &*scripts };
     // println!("calling custom block: {id}");
@@ -69,6 +73,10 @@ pub unsafe extern "C" fn call_no_screen_refresh(
     for offset in 0..script.num_args {
         let arg = unsafe { arg_buffer.add(offset) };
         unsafe { std::ptr::drop_in_place(arg) };
+    }
+
+    if let Some(h) = h {
+        unsafe { &*graphics }.profiler.stop(h);
     }
 }
 

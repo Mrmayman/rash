@@ -623,6 +623,7 @@ impl ScratchThread {
     /// - There hopefully aren't any compiler bugs
     ///   creating broken code
     pub(crate) unsafe fn tick(&mut self, scripts: &SpawnableScripts, state: &mut RunState) -> bool {
+        let h = state.profiler.start("thread");
         if self.jumped_point.is_done() {
             return true;
         }
@@ -640,7 +641,11 @@ impl ScratchThread {
         }
 
         let state_raw = &raw mut *state;
-        let sprite_state = &raw mut state.sprites[self.sprite_id.0 as usize];
+        let sprite_state = state
+            .sprites
+            .get_mut(self.sprite_id.0 as usize)
+            .map(|n| &raw mut *n)
+            .unwrap_or_default();
         let result = unsafe {
             (self.func)(
                 self.jumped_point,
@@ -654,6 +659,7 @@ impl ScratchThread {
             )
         };
         self.jumped_point = result;
+        state.profiler.stop(h);
 
         result.is_done()
     }

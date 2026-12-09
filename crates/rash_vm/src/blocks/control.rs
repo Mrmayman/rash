@@ -1,27 +1,65 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cranelift::{
-    codegen::ir::BlockArg,
+    codegen::ir::{Block, BlockArg},
     prelude::{FunctionBuilder, InstBuilder, IntCC, Value, types::I64},
 };
 
 use crate::{
     callbacks,
     compiler::{Compiler, ScratchBlock},
-    effects::{CheckEffects, Effects, VariableWrite},
+    effects::{CheckEffects, Effects, VarTypeChecked, VariableWrite},
     input_primitives::{Input, Ptr, ScratchValue},
     variable_storage::VariableSlot,
 };
 
+#[derive(Clone, Debug)]
+pub struct InlineJumpTarget {
+    pub block: Block,
+    pub params: Vec<(Ptr, VariableSlot)>,
+    pub clobbers: Effects,
+}
+
 impl Compiler<'_> {
     pub fn control_stop_this_script(&mut self, builder: &mut FunctionBuilder<'_>) {
-        for _ in 0..self.repeat_stack {
-            self.call_stack_pop(builder);
-        }
+        if let Some(target) = self.inline_jump_stack.last() {
+            // Inlined function / `with` block
+            let target_block = target.block;
+            let target_params = target.params.clone();
+            let active_clobbers = (!self.clobber_stack.is_empty()).then(|| {
+                let mut active = Effects::new();
+                for (ptr, slot) in &target_params {
+                    if self.clobber_stack.contains(ptr) {
+                        let write = target
+                            .clobbers
+                            .writes
+                            .get(ptr)
+                            .copied()
+                            .unwrap_or_else(|| VariableWrite::from(*slot));
+                        active.writes.insert(*ptr, write);
+                    }
+                }
+                active
+            });
 
-        self.save_vars(builder);
-        let minus_one = self.constants.get_int(-1, builder);
-        builder.ins().return_(&[minus_one]);
+            if let Some(active) = active_clobbers {
+                if !active.writes.is_empty() {
+                    self.vars
+                        .reinit(builder, &mut self.constants, self.memory, &active);
+                }
+            }
+
+            let jump_params = self.generate_params(builder, &target_params);
+            builder.ins().jump(target_block, &jump_params);
+        } else {
+            // Normal, non-inlined function
+            for _ in 0..self.repeat_stack {
+                self.call_stack_pop(builder);
+            }
+            self.save_vars(builder);
+            let minus_one = self.constants.get_int(-1, builder);
+            builder.ins().return_(&[minus_one]);
+        }
         let new_block = builder.create_block();
         builder.switch_to_block(new_block);
     }
@@ -45,33 +83,45 @@ impl Compiler<'_> {
             }
         }
 
-        let effects = self.effects(blocks);
-
-        // TODO: apply this optimization to repeat until and forever
-        let clobber = self.vars_to_avoid_clobbering(builder, &effects);
-
-        let zero = self.constants.get_int(0, builder);
-        let old_constants = self.constants.clone();
-        let old_vars = self.vars.clone_box();
-
         // Note: f64::INFINITY gets converted to i64::MAX
         // which is basically infinite (matching Scratch)
         // since it'd take decades to finish looping that much.
         let loop_value = input.get_number_int_round(self, builder);
 
+        self.control_repeat_inner(builder, blocks, loop_value, matches!(input, Input::Obj(_)));
+    }
+
+    fn control_repeat_inner(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        blocks: &[ScratchBlock],
+        loop_value: Value,
+        is_guaranteed_to_run: bool,
+    ) {
+        let effects = self.effects(blocks);
+        let zero = self.constants.get_int(0, builder);
+
+        if !is_guaranteed_to_run && !effects.yields {
+            if self.hoist_vars_out_of_body(builder, blocks, loop_value, &effects, zero) {
+                return;
+            }
+        }
+
+        let clobber = self.vars_to_avoid_clobbering(builder, &effects);
+        let old_constants = self.constants.clone();
+        let old_vars = self.vars.clone_box();
         let loop_block = builder.create_block();
         let end_block = builder.create_block();
 
         let final_params_loop = effects.create_params(builder, loop_block, &*self.vars);
-        let mut loop_value_param = builder.append_block_param(loop_block, I64); // loop counter
+        let mut loop_value_param = builder.append_block_param(loop_block, I64);
         let final_params_end = effects.create_params(builder, end_block, &*self.vars);
 
         let entry_params = self.generate_params(builder, &final_params_loop);
         let mut entry_params2 = entry_params.clone();
         entry_params2.push(loop_value.into());
 
-        // Already const-evaluated earlier
-        if let Input::Obj(_) = input {
+        if is_guaranteed_to_run {
             builder.ins().jump(loop_block, &entry_params2);
         } else {
             let condition = builder
@@ -136,6 +186,92 @@ impl Compiler<'_> {
             .reinit(builder, &mut self.constants, self.memory, &clobber);
     }
 
+    fn hoist_vars_out_of_body(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        blocks: &[ScratchBlock],
+        loop_value: Value,
+        effects: &Effects,
+        zero: Value,
+    ) -> bool {
+        let any_vars: HashSet<Ptr> = effects
+            .preview_params(&*self.vars)
+            .iter()
+            .filter(|n| n.1.ty == VarTypeChecked::Object)
+            .map(|n| n.0)
+            .collect();
+        let mut hoistable = HashMap::new();
+        for block in blocks {
+            block.walk(
+                &mut |n| {
+                    if let ScratchBlock::LocalsWith(_, _) = n {
+                        return true;
+                    } else if let ScratchBlock::VarSet(ptr, i) = n
+                        && any_vars.contains(ptr)
+                        && !self.effects(i).reads.contains(ptr)
+                        && effects
+                            .writes
+                            .get(ptr)
+                            .is_some_and(|w| w.ty != VarTypeChecked::Object)
+                        && let expected = i
+                            .expected_type(
+                                &|v| self.vars.get_type(v),
+                                &|n| self.get_local_type(n),
+                                &|l| self.lists.get_type(l),
+                                &|i| self.args_list[i].into(),
+                            )
+                            .ty
+                        && expected != VarTypeChecked::Object
+                    {
+                        if !hoistable.contains_key(ptr) {
+                            hoistable.insert(*ptr, Some(expected));
+                        }
+                    } else if let ScratchBlock::VarRead(ptr) | ScratchBlock::VarChange(ptr, _) = n
+                        && any_vars.contains(ptr)
+                    {
+                        if !hoistable.contains_key(ptr) {
+                            hoistable.insert(*ptr, None);
+                        }
+                    }
+                    false
+                },
+                true,
+            );
+        }
+        let hoistable: HashMap<_, _> = hoistable
+            .into_iter()
+            .filter_map(|(k, v)| v.map(|v| (k, v)))
+            .collect();
+        if hoistable.is_empty() {
+            return false;
+        }
+
+        let condition = builder
+            .ins()
+            .icmp(IntCC::SignedGreaterThan, loop_value, zero);
+        let hoist_sets: Vec<_> = hoistable
+            .into_iter()
+            .map(|(ptr, ty)| ScratchBlock::VarSet(ptr, ty.default_value()))
+            .collect();
+
+        let mut inner_effects = self.effects(hoist_sets.as_slice());
+        inner_effects.sequence(effects, &|v| self.vars.get_type(v));
+
+        self.control_if_inner(
+            &condition,
+            |_, _, n| *n,
+            &inner_effects,
+            builder,
+            |compiler, builder| {
+                for block in &hoist_sets {
+                    compiler.compile_block(block, builder);
+                }
+                compiler.control_repeat_inner(builder, blocks, loop_value, true);
+            },
+        );
+        true
+    }
+
     pub fn control_forever(&mut self, builder: &mut FunctionBuilder<'_>, blocks: &[ScratchBlock]) {
         let loop_block = builder.create_block();
         let end_block = builder.create_block();
@@ -179,6 +315,30 @@ impl Compiler<'_> {
         )
     }
 
+    fn effects_with_early_returns(&mut self, t: impl CheckEffects) -> Effects {
+        let mut early_eff: Option<Effects> = None;
+        let var_ty = &|v| self.vars.get_type(v);
+        let mut effects = t.effects(
+            &self.custom_block_effects,
+            var_ty,
+            &|n| self.get_local_type(n),
+            &mut |e| {
+                if let Some(early) = &mut early_eff {
+                    early.merge(&e, var_ty);
+                } else {
+                    early_eff = Some(e);
+                }
+            },
+            &mut |_, _| {},
+            &|i| self.args_list[i].into(),
+            &|l| self.lists.get_type(l),
+        );
+        if let Some(early_eff) = early_eff {
+            effects.merge(&early_eff, var_ty);
+        }
+        effects
+    }
+
     fn call_stack_pop(&mut self, builder: &mut FunctionBuilder<'_>) -> Value {
         let inst = self.call_function(
             builder,
@@ -207,7 +367,27 @@ impl Compiler<'_> {
         then: &[ScratchBlock],
     ) {
         let effects = self.effects(then);
+        self.control_if_inner(
+            condition,
+            |compiler, builder, n| n.get_bool(compiler, builder),
+            &effects,
+            builder,
+            |compiler, builder| {
+                for block in then {
+                    compiler.compile_block(block, builder);
+                }
+            },
+        );
+    }
 
+    fn control_if_inner<T>(
+        &mut self,
+        condition: &T,
+        condition_get: impl Fn(&mut Compiler, &mut FunctionBuilder, &T) -> Value,
+        effects: &Effects,
+        builder: &mut FunctionBuilder<'_>,
+        compile_then: impl FnOnce(&mut Compiler, &mut FunctionBuilder),
+    ) {
         let inside_block = builder.create_block();
         let end_block = builder.create_block();
         let final_params = effects.create_params(builder, end_block, &*self.vars);
@@ -215,7 +395,7 @@ impl Compiler<'_> {
         // Before the code runs...
         let direct_params = self.generate_params(builder, &final_params);
 
-        let condition = condition.get_bool(self, builder);
+        let condition = condition_get(self, builder, condition);
         builder
             .ins()
             .brif(condition, inside_block, &[], end_block, &direct_params);
@@ -223,9 +403,7 @@ impl Compiler<'_> {
         builder.switch_to_block(inside_block);
         let old_vars = self.vars.clone_box();
         let old_consts = self.constants.clone();
-        for block in then {
-            self.compile_block(block, builder);
-        }
+        compile_then(self, builder);
 
         // After the code runs...
         let end_params = self.generate_params(builder, &final_params);
@@ -474,6 +652,17 @@ impl Compiler<'_> {
         self.vars
             .save(builder, &mut self.constants, self.memory, &clobber);
 
+        if let Some(target) = self.inline_jump_stack.last_mut() {
+            for (ptr, write) in &clobber.writes {
+                target
+                    .clobbers
+                    .writes
+                    .entry(*ptr)
+                    .and_modify(|existing| *existing = existing.merge(*write))
+                    .or_insert(*write);
+            }
+        }
+
         clobber
     }
 
@@ -484,6 +673,20 @@ impl Compiler<'_> {
         locals: &[Input],
         blocks: &Vec<ScratchBlock>,
     ) {
+        let early_returns = blocks.iter().any(|n| {
+            let mut ret = false;
+            n.walk(
+                &mut |n| {
+                    if let ScratchBlock::ControlStopThisScript = n {
+                        ret = true;
+                    }
+                    true
+                },
+                false,
+            );
+            ret
+        });
+
         let locals = locals
             .iter()
             .map(|n| {
@@ -502,9 +705,56 @@ impl Compiler<'_> {
         // TODO: Implement move semantics so we don't clone this stuff
 
         self.locals_stack.push(locals);
+
+        let end_state = early_returns.then(|| {
+            let effects = self.effects_with_early_returns(blocks.as_slice());
+            let end_block = builder.create_block();
+            let final_params = effects.create_params(builder, end_block, &*self.vars);
+            let old_consts = self.constants.clone();
+            let old_vars = self.vars.clone_box();
+            self.inline_jump_stack.push(InlineJumpTarget {
+                block: end_block,
+                params: final_params,
+                clobbers: Effects::new(),
+            });
+            (effects, old_consts, old_vars)
+        });
+
         for block in blocks {
             self.compile_block(block, builder);
         }
+
+        if let Some((effects, old_consts, old_vars)) = end_state {
+            let mut target = self
+                .inline_jump_stack
+                .pop()
+                .expect("inline_jump_stack should have the target we just pushed");
+
+            let end_params = self.generate_params(builder, &target.params);
+            builder.ins().jump(target.block, &end_params);
+            builder.switch_to_block(target.block);
+
+            if effects.yields {
+                self.constants.clear();
+            } else {
+                self.constants = old_consts;
+            }
+            self.vars = old_vars;
+
+            // Only reinit indirect-only clobbers; variables in `target.params`
+            // are already passed via block args (and may have direct writes
+            // after the loop that weren't saved to memory).
+            for (ptr, _) in &target.params {
+                target.clobbers.writes.remove(ptr);
+            }
+            if !target.clobbers.writes.is_empty() {
+                self.vars
+                    .reinit(builder, &mut self.constants, self.memory, &target.clobbers);
+            }
+
+            self.vars.extend(target.params);
+        }
+
         let stack = self
             .locals_stack
             .pop()

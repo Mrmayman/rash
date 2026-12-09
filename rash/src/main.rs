@@ -199,6 +199,9 @@ impl App {
             let deadline = now + budget.saturating_sub(Duration::from_millis(1));
             loop {
                 self.vm.update(&mut self.renderer.state);
+                if rash_vm::config::profile_frame() {
+                    println!("{}", self.renderer.state.profiler.get_report());
+                }
                 ticks += 1;
                 if Instant::now() >= deadline {
                     break;
@@ -207,11 +210,17 @@ impl App {
             self.next_project_frame = Instant::now();
         } else if self.config.fps_cap == 0 {
             self.vm.update(&mut self.renderer.state);
+            if rash_vm::config::profile_frame() {
+                println!("{}", self.renderer.state.profiler.get_report());
+            }
             ticks = 1;
         } else {
             let dt = Duration::from_secs_f64(1.0 / self.config.fps_cap as f64);
             while now >= self.next_project_frame {
                 self.vm.update(&mut self.renderer.state);
+                if rash_vm::config::profile_frame() {
+                    println!("{}", self.renderer.state.profiler.get_report());
+                }
                 self.next_project_frame += dt;
                 ticks += 1;
 

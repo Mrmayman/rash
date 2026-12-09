@@ -22,6 +22,7 @@ use cranelift::{
 use ecow::EcoString;
 
 use crate::{
+    blocks::InlineJumpTarget,
     callbacks::{
         self,
         external::{motion, sensing},
@@ -55,6 +56,7 @@ pub struct Compiler<'compiler> {
     /// See [`Compiler::vars_to_avoid_clobbering`] for more info.
     pub clobber_stack: HashSet<Ptr>,
     pub locals_stack: Vec<Vec<(ScratchValue, SkipFlags)>>,
+    pub inline_jump_stack: Vec<InlineJumpTarget>,
     /// Before:
     ///
     /// ```txt
@@ -171,6 +173,7 @@ impl<'a> Compiler<'a> {
             static_strings: Vec::new(),
             clobber_stack: HashSet::new(),
             locals_stack: Vec::new(),
+            inline_jump_stack: Vec::new(),
             move_optimize: Ptr(usize::MAX),
             memory,
             args_list,

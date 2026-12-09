@@ -42,13 +42,14 @@ macro_rules! env_config {
 /// Naming: fast_nan -> `RASH_FAST_NAN`
 ///
 /// Set these to 1 or `true` to enable
-mod config {
+pub mod config {
     env_config!(fast_nan);
     env_config!(fast_division);
     env_config!(skip_inline);
 
     env_config!(print_blocks);
     env_config!(print_ir);
+    env_config!(profile_frame);
 }
 
 mod analysis_passes;

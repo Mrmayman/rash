@@ -494,6 +494,7 @@ fn called_blocks<'a>(blocks: impl IntoIterator<Item = &'a ScratchBlock>) -> Hash
                 {
                     called.insert(*child_id);
                 }
+                true
             },
             false,
         );
@@ -637,7 +638,13 @@ fn inline_inner<W, T>(
 
         // --- Should we inline? ---
         let code_size = s.blocks.iter().fold(0, |mut s, n| {
-            n.walk(&mut |_| s += 1, true);
+            n.walk(
+                &mut |_| {
+                    s += 1;
+                    true
+                },
+                true,
+            );
             s
         });
 
