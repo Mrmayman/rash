@@ -73,33 +73,14 @@ impl ProjectBuilder {
         // analysis it produced describes the final program.
         loop {
             let calls = self.collect_custom_block_calls();
-            let mut accessed_vars = HashSet::new();
-            let mut accessed_lists = HashSet::new();
-            let (effects_by_block, call_sites, var_types, list_types) = self.analyze_pass(
-                &calls.parent_to_child,
-                &mut accessed_vars,
-                &mut accessed_lists,
-            );
+
+            let output = self.analyze_pass(&calls.parent_to_child);
 
             if inline && self.inline_functions(&calls) {
                 continue;
             }
 
-            let custom_blocks = combine_into_analysis(effects_by_block, call_sites);
-            let var_buf_len = accessed_vars.iter().map(|ptr| ptr.0 + 1).max().unwrap_or(0);
-            let list_buf_len = accessed_lists
-                .iter()
-                .map(|ptr| ptr.0 + 1)
-                .max()
-                .unwrap_or(0);
-
-            return AnalysisOutput {
-                custom_blocks,
-                var_buf_len,
-                list_buf_len,
-                var_types,
-                list_types,
-            };
+            return output;
         }
     }
 
@@ -109,17 +90,12 @@ impl ProjectBuilder {
     fn analyze_pass(
         &mut self,
         parent_to_child: &HashMap<CustomBlockId, HashSet<CustomBlockId>>,
-        accessed_vars: &mut HashSet<Ptr>,
-        accessed_lists: &mut HashSet<ListId>,
-    ) -> (
-        HashMap<CustomBlockId, Effects>,
-        HashMap<CustomBlockId, CallSiteInfo>,
-        HashMap<Ptr, VariableWrite>,
-        HashMap<ListId, VariableWrite>,
-    ) {
+    ) -> AnalysisOutput {
         let mut effects_by_block: HashMap<CustomBlockId, Effects> = HashMap::new();
         let mut call_sites: HashMap<CustomBlockId, CallSiteInfo> = HashMap::new();
         let mut first_iteration = true;
+
+        let mut data_access = DataAccess::default();
 
         // Initial SB3 values act as writes, to be intersected with every
         // actual write below.
@@ -135,11 +111,7 @@ impl ProjectBuilder {
             .filter_map(|(list, items)| Some((*list, items_type(items)?)))
             .collect();
 
-        let mut var_types = HashMap::new();
-        let mut list_types = HashMap::new();
-        record_global_types(&initial, &mut var_types, &mut list_types, &mut false);
-
-        let var_unknown = |_| VariableWrite::default();
+        data_access.record_global_types(&initial, &mut false);
 
         loop {
             let mut changed = false;
@@ -148,132 +120,23 @@ impl ProjectBuilder {
             // values keeps the ordering of blocks within a pass irrelevant.
             let previous_call_sites = std::mem::take(&mut call_sites);
 
-            // --- Green flag scripts (top-level entry points) ---
-            for (_, script) in &self.runtime.scripts.green_flags {
-                let MaybeCompiled::ToCompile(script) = &script else {
-                    continue;
-                };
+            self.analyze_script_green_flag(
+                &effects_by_block,
+                &mut call_sites,
+                first_iteration,
+                &mut data_access,
+                &mut changed,
+            );
 
-                let var_known = |ptr| var_types.get(&ptr).copied().unwrap_or_default();
-                let list_known = |l| list_types.get(&l).copied().unwrap_or_default();
-                let eff = analyze(
-                    &script.blocks,
-                    &|child| lookup_effects(&effects_by_block, child),
-                    if first_iteration {
-                        &var_unknown
-                    } else {
-                        &var_known
-                    },
-                    &mut |child, local_effects| {
-                        record_call_site(&mut call_sites, child, local_effects);
-                    },
-                    &|_| VariableWrite::default(),
-                    if first_iteration {
-                        &|_| VariableWrite::default()
-                    } else {
-                        &list_known
-                    },
-                );
-                record_global_types(&eff, &mut var_types, &mut list_types, &mut changed);
-                if first_iteration {
-                    extend_accessed(accessed_vars, accessed_lists, &eff);
-                }
-            }
-
-            // --- Custom blocks ---
-            for (id, script) in self.runtime.scripts.custom_blocks.iter().enumerate() {
-                let MaybeCompiled::ToCompile(script) = &script.1.script else {
-                    continue;
-                };
-                let block_id = CustomBlockId(id);
-
-                // Wait until every callee has resolved effects before
-                // analyzing this block.
-                let has_unresolved_children =
-                    parent_to_child.get(&block_id).is_some_and(|children| {
-                        children.iter().any(|n| !effects_by_block.contains_key(n))
-                    });
-
-                if has_unresolved_children {
-                    if first_iteration {
-                        // Still collect accessed vars, treating children as unknown.
-                        let eff = analyze(
-                            &script.blocks,
-                            &|_| Effects::unknown(),
-                            &var_unknown,
-                            &mut |_, _| {},
-                            &|i| {
-                                previous_call_sites
-                                    .get(&block_id)
-                                    .map(|n| n.arguments[i])
-                                    .unwrap_or_default()
-                            },
-                            &|_| VariableWrite::default(),
-                        );
-                        record_global_types(&eff, &mut var_types, &mut list_types, &mut changed);
-                        extend_accessed(accessed_vars, accessed_lists, &eff);
-                    }
-                    continue;
-                }
-
-                let parent_call_site = previous_call_sites.get(&block_id).cloned();
-
-                let var_known = |ptr| var_types.get(&ptr).copied().unwrap_or_default();
-                let list_known = |l| list_types.get(&l).copied().unwrap_or_default();
-                let effects = analyze(
-                    &script.blocks,
-                    &|child| lookup_effects(&effects_by_block, child),
-                    &|v| {
-                        previous_call_sites
-                            .get(&block_id)
-                            .filter(|n| !n.at_site.is_unknown)
-                            .and_then(|n| n.at_site.writes.get(&v).copied())
-                            .unwrap_or_default()
-                    },
-                    &mut |child, local_effects| {
-                        let contribution = match parent_call_site.clone() {
-                            Some(mut parent) => {
-                                parent.sequence(
-                                    &local_effects,
-                                    if first_iteration {
-                                        &var_unknown
-                                    } else {
-                                        &var_known
-                                    },
-                                );
-                                parent
-                            }
-                            None => local_effects.clone(),
-                        };
-                        record_call_site(&mut call_sites, child, contribution);
-                    },
-                    &|i| {
-                        previous_call_sites
-                            .get(&block_id)
-                            .map(|n| n.arguments[i])
-                            .unwrap_or_default()
-                    },
-                    if first_iteration {
-                        &|_| VariableWrite::default()
-                    } else {
-                        &list_known
-                    },
-                );
-                record_global_types(&effects, &mut var_types, &mut list_types, &mut changed);
-
-                if effects_by_block
-                    .get(&block_id)
-                    .is_some_and(|n| *n == effects)
-                {
-                    continue;
-                }
-
-                if first_iteration {
-                    extend_accessed(accessed_vars, accessed_lists, &effects);
-                }
-                effects_by_block.insert(block_id, effects);
-                changed = true;
-            }
+            self.analyze_script_custom_block(
+                parent_to_child,
+                &mut effects_by_block,
+                &mut call_sites,
+                first_iteration,
+                &mut data_access,
+                &mut changed,
+                &previous_call_sites,
+            );
 
             if call_sites != previous_call_sites {
                 changed = true;
@@ -286,21 +149,164 @@ impl ProjectBuilder {
             }
         }
 
-        // A variable without an SB3 value starts as `Number(0.0)` at runtime.
-        for &ptr in accessed_vars.iter() {
-            let empty = VariableWrite::new(VarTypeChecked::Number, SkipFlags::NAN);
-            if !self.original_values.contains_key(&ptr) {
-                var_types
-                    .entry(ptr)
-                    .and_modify(|ty| *ty = (*ty).merge(empty))
-                    .or_insert(empty);
+        let original_values = &self.original_values;
+        data_access.initialize_fallbacks(original_values);
+
+        let custom_blocks = combine_into_analysis(effects_by_block, call_sites);
+
+        let (var_buf_len, list_buf_len) = data_access.get_buf_len();
+
+        AnalysisOutput {
+            custom_blocks,
+            var_types: data_access.var_types,
+            list_types: data_access.list_types,
+            var_buf_len,
+            list_buf_len,
+        }
+    }
+
+    fn analyze_script_custom_block(
+        &mut self,
+        parent_to_child: &HashMap<CustomBlockId, HashSet<CustomBlockId>>,
+        effects_by_block: &mut HashMap<CustomBlockId, Effects>,
+        call_sites: &mut HashMap<CustomBlockId, CallSiteInfo>,
+        first_iteration: bool,
+        data_access: &mut DataAccess,
+        changed: &mut bool,
+        previous_call_sites: &HashMap<CustomBlockId, CallSiteInfo>,
+    ) {
+        for (id, script) in self.runtime.scripts.custom_blocks.iter().enumerate() {
+            let MaybeCompiled::ToCompile(script) = &script.1.script else {
+                continue;
+            };
+            let block_id = CustomBlockId(id);
+
+            // Wait until every callee has resolved effects before
+            // analyzing this block.
+            let has_unresolved_children = parent_to_child
+                .get(&block_id)
+                .is_some_and(|children| children.iter().any(|n| !effects_by_block.contains_key(n)));
+
+            if has_unresolved_children {
+                if first_iteration {
+                    // Still collect accessed vars, treating children as unknown.
+                    let eff = analyze(
+                        &script.blocks,
+                        &|_| Effects::unknown(),
+                        &|_| VariableWrite::default(),
+                        &mut |_, _| {},
+                        &|i| {
+                            previous_call_sites
+                                .get(&block_id)
+                                .map(|n| n.arguments[i])
+                                .unwrap_or_default()
+                        },
+                        &|_| VariableWrite::default(),
+                    );
+                    data_access.record_global_types(&eff, changed);
+                    data_access.extend_accessed(&eff);
+                }
+                continue;
+            }
+
+            let parent_call_site = previous_call_sites.get(&block_id).cloned();
+
+            let var_known = |ptr| data_access.var_types.get(&ptr).copied().unwrap_or_default();
+            let list_known = |l| data_access.list_types.get(&l).copied().unwrap_or_default();
+            let effects = analyze(
+                &script.blocks,
+                &|child| lookup_effects(&*effects_by_block, child),
+                &|v| {
+                    previous_call_sites
+                        .get(&block_id)
+                        .filter(|n| !n.at_site.is_unknown)
+                        .and_then(|n| n.at_site.writes.get(&v).copied())
+                        .unwrap_or_default()
+                },
+                &mut |child, local_effects| {
+                    let contribution = match parent_call_site.clone() {
+                        Some(mut parent) => {
+                            parent.sequence(
+                                &local_effects,
+                                if first_iteration {
+                                    &|_| VariableWrite::default()
+                                } else {
+                                    &var_known
+                                },
+                            );
+                            parent
+                        }
+                        None => local_effects.clone(),
+                    };
+                    record_call_site(call_sites, child, contribution);
+                },
+                &|i| {
+                    previous_call_sites
+                        .get(&block_id)
+                        .map(|n| n.arguments[i])
+                        .unwrap_or_default()
+                },
+                if first_iteration {
+                    &|_| VariableWrite::default()
+                } else {
+                    &list_known
+                },
+            );
+            data_access.record_global_types(&effects, changed);
+
+            if effects_by_block
+                .get(&block_id)
+                .is_some_and(|n| *n == effects)
+            {
+                continue;
+            }
+
+            if first_iteration {
+                data_access.extend_accessed(&effects);
+            }
+            effects_by_block.insert(block_id, effects);
+            *changed = true;
+        }
+    }
+
+    fn analyze_script_green_flag(
+        &mut self,
+        effects_by_block: &HashMap<CustomBlockId, Effects>,
+        call_sites: &mut HashMap<CustomBlockId, CallSiteInfo>,
+        first_iteration: bool,
+        data_access: &mut DataAccess,
+        changed: &mut bool,
+    ) {
+        for (_, script) in &self.runtime.scripts.green_flags {
+            let MaybeCompiled::ToCompile(script) = &script else {
+                continue;
+            };
+
+            let var_known = |ptr| data_access.var_types.get(&ptr).copied().unwrap_or_default();
+            let list_known = |l| data_access.list_types.get(&l).copied().unwrap_or_default();
+            let eff = analyze(
+                &script.blocks,
+                &|child| lookup_effects(effects_by_block, child),
+                if first_iteration {
+                    &|_| VariableWrite::default()
+                } else {
+                    &var_known
+                },
+                &mut |child, local_effects| {
+                    record_call_site(call_sites, child, local_effects);
+                },
+                &|_| VariableWrite::default(),
+                if first_iteration {
+                    &|_| VariableWrite::default()
+                } else {
+                    &list_known
+                },
+            );
+            data_access.record_global_types(&eff, changed);
+            if first_iteration {
+                data_access.extend_accessed(&eff);
             }
         }
-        for &list in accessed_lists.iter() {
-            list_types.entry(list).or_insert(VariableWrite::default());
-        }
-
-        (effects_by_block, call_sites, var_types, list_types)
     }
 
     /// Inline eligible non-recursive blocks based on caller count and code size.
@@ -387,16 +393,94 @@ impl ProjectBuilder {
     }
 }
 
-fn extend_accessed(
-    accessed_vars: &mut HashSet<Ptr>,
-    accessed_lists: &mut HashSet<ListId>,
-    effects: &Effects,
-) {
-    accessed_vars.extend(effects.reads.iter().copied());
-    accessed_vars.extend(effects.writes.keys().copied());
-    accessed_lists.extend(effects.list_reads.iter().copied());
-    accessed_lists.extend(effects.list_writes.keys().copied());
-    accessed_lists.extend(effects.list_untyped_writes.iter().copied());
+#[derive(Default)]
+struct DataAccess {
+    accessed_vars: HashSet<Ptr>,
+    accessed_lists: HashSet<ListId>,
+    var_types: HashMap<Ptr, VariableWrite>,
+    list_types: HashMap<ListId, VariableWrite>,
+}
+
+impl DataAccess {
+    /// Intersect every write type in `effects` into the global type maps.
+    fn record_global_types(&mut self, effects: &Effects, changed: &mut bool) {
+        for (ptr, write) in &effects.all_writes {
+            match self.var_types.entry(*ptr) {
+                Entry::Occupied(mut entry) => {
+                    let intersected = (*entry.get()).merge(*write);
+                    if intersected != *entry.get() {
+                        entry.insert(intersected);
+                        *changed = true;
+                    }
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(*write);
+                    *changed = true;
+                }
+            }
+        }
+
+        for (list, write) in &effects.list_writes {
+            match self.list_types.entry(*list) {
+                Entry::Occupied(mut entry) => {
+                    let intersected = (*entry.get()).merge(*write);
+                    if intersected != *entry.get() {
+                        entry.insert(intersected);
+                        *changed = true;
+                    }
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(*write);
+                    *changed = true;
+                }
+            }
+        }
+    }
+
+    fn extend_accessed(&mut self, effects: &Effects) {
+        self.accessed_vars.extend(effects.reads.iter().copied());
+        self.accessed_vars.extend(effects.writes.keys().copied());
+        self.accessed_lists
+            .extend(effects.list_reads.iter().copied());
+        self.accessed_lists
+            .extend(effects.list_writes.keys().copied());
+        self.accessed_lists
+            .extend(effects.list_untyped_writes.iter().copied());
+    }
+
+    fn get_buf_len(&self) -> (usize, usize) {
+        let var_buf_len = self
+            .accessed_vars
+            .iter()
+            .map(|ptr| ptr.0 + 1)
+            .max()
+            .unwrap_or(0);
+        let list_buf_len = self
+            .accessed_lists
+            .iter()
+            .map(|ptr| ptr.0 + 1)
+            .max()
+            .unwrap_or(0);
+        (var_buf_len, list_buf_len)
+    }
+
+    fn initialize_fallbacks(&mut self, original_values: &HashMap<Ptr, ScratchObject>) {
+        for &ptr in self.accessed_vars.iter() {
+            // A variable without an SB3 value starts as `Number(0.0)` at runtime.
+            let empty = VariableWrite::new(VarTypeChecked::Number, SkipFlags::NAN);
+            if !original_values.contains_key(&ptr) {
+                self.var_types
+                    .entry(ptr)
+                    .and_modify(|ty| *ty = (*ty).merge(empty))
+                    .or_insert(empty);
+            }
+        }
+        for &list in self.accessed_lists.iter() {
+            self.list_types
+                .entry(list)
+                .or_insert(VariableWrite::default());
+        }
+    }
 }
 
 /// All custom blocks called anywhere in `blocks`.
@@ -450,46 +534,6 @@ fn lookup_effects(
         .get(&child)
         .cloned()
         .unwrap_or(Effects::unknown())
-}
-
-/// Intersect every write type in `effects` into the global type maps.
-fn record_global_types(
-    effects: &Effects,
-    var_types: &mut HashMap<Ptr, VariableWrite>,
-    list_types: &mut HashMap<ListId, VariableWrite>,
-    changed: &mut bool,
-) {
-    for (ptr, write) in &effects.all_writes {
-        match var_types.entry(*ptr) {
-            Entry::Occupied(mut entry) => {
-                let intersected = (*entry.get()).merge(*write);
-                if intersected != *entry.get() {
-                    entry.insert(intersected);
-                    *changed = true;
-                }
-            }
-            Entry::Vacant(entry) => {
-                entry.insert(*write);
-                *changed = true;
-            }
-        }
-    }
-
-    for (list, write) in &effects.list_writes {
-        match list_types.entry(*list) {
-            Entry::Occupied(mut entry) => {
-                let intersected = (*entry.get()).merge(*write);
-                if intersected != *entry.get() {
-                    entry.insert(intersected);
-                    *changed = true;
-                }
-            }
-            Entry::Vacant(entry) => {
-                entry.insert(*write);
-                *changed = true;
-            }
-        }
-    }
 }
 
 /// The intersection of the types of all `items`, if there are any.
