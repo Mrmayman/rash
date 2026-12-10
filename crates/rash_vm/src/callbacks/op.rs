@@ -1,10 +1,28 @@
 use rand::RngExt;
 
-use crate::ScratchObject;
+use crate::{ScratchObject, data_types::ScratchCmp};
 
 declare_module!(
-    "op.rs", 3, floor, sin, cos, tan, cmp, random, ceil, trunc, nearest, fma, ln, log10, exp,
-    exp10, asin, acos, atan
+    "op.rs",
+    3,
+    floor,
+    sin,
+    cos,
+    tan,
+    cmp,
+    random,
+    ceil,
+    trunc,
+    nearest,
+    fma,
+    ln,
+    log10,
+    exp,
+    exp10,
+    asin,
+    acos,
+    atan,
+    random_int_upto
 );
 
 pub extern "C" fn sin(value: f64) -> f64 {
@@ -30,18 +48,19 @@ pub unsafe extern "C" fn cmp(a1: i64, a2: i64, a3: i64, b1: i64, b2: i64, b3: i6
     a.scratch_cmp(&b) as i64
 }
 
-/// Callback from JIT code to generate a random number.
+/// Generates random number from a to b
 ///
-/// # Arguments
-/// * `a` - The lower bound of the random number.
-/// * `b` - The upper bound of the random number.
-/// * `is_decimal` - Whether the number should be a decimal
-///   (eg: 3.1415) or round (eg: 3.0). If `is_decimal` is 1,
-///   the number will be a decimal. Represented this way for simplicity.
+/// `is_decimal` - Whether the number should be a decimal
+/// (eg: 3.1415) or round (eg: 3.0). If `is_decimal` is 1,
+/// the number will be a decimal. Represented this way for simplicity.
 pub extern "C" fn random(a: f64, b: f64, is_decimal: i64) -> f64 {
-    let mut rng = rand::rng();
-    let num = rng.random_range(if a > b { b..=a } else { a..=b });
+    let num = rand::rng().random_range(if a > b { b..=a } else { a..=b });
     if is_decimal == 1 { num } else { num.round() }
+}
+
+/// Generates random int from 1..=limit
+pub extern "C" fn random_int_upto(limit: i64) -> i64 {
+    rand::rng().random_range(1..=limit)
 }
 
 // ── Libcall implementations ──────────────────────────────────────────

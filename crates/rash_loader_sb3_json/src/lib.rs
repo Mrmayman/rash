@@ -31,12 +31,8 @@ pub mod json_id {
     pub const LIST: i64 = 13;
 }
 
-/// # The main JSON structure of a Scratch project.
-///
-/// This is the structure of the `project.json` file
+/// The main JSON structure of a Scratch project: the `project.json` file
 /// located in the root of the `.sb3` file.
-///
-/// It contains the information and code of a project.
 #[derive(Deserialize, Debug)]
 pub struct JsonStruct {
     /// A list of targets (Scratch sprites).
@@ -54,7 +50,7 @@ pub struct Target {
     pub is_stage: bool,
     pub name: String,
     pub variables: BTreeMap<String, Vec<Value>>,
-    pub lists: Value,
+    pub lists: BTreeMap<String, (String, Vec<Value>)>,
     pub broadcasts: Value,
     pub blocks: IndexMap<String, JsonBlock>,
     pub comments: Value,
@@ -95,8 +91,9 @@ impl Target {
     }
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Clone)]
 pub struct Block {
+    // Don't forget to update the debug impl!
     pub opcode: String,
     pub next: Option<String>,
     pub parent: Option<String>,
@@ -113,11 +110,41 @@ pub struct Block {
     pub y: Option<f64>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+impl Debug for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("Block");
+        s.field("opcode", &self.opcode);
+        if let Some(parent) = &self.parent {
+            s.field("parent", parent);
+        }
+        if let Some(next) = &self.next {
+            s.field("next", next);
+        }
+        if let Some(mutation) = &self.mutation {
+            s.field("mutation", mutation);
+        }
+        if let Some(x) = &self.x {
+            s.field("x", x);
+        }
+        if let Some(y) = &self.y {
+            s.field("y", y);
+        }
+        s.field("next", &self.next)
+            .field("parent", &self.parent)
+            .field("inputs", &self.inputs)
+            .field("fields", &self.fields)
+            .field("shadow", &self.shadow)
+            .field("top_level", &self.top_level)
+            .finish()
+    }
+}
+
+#[derive(Deserialize, Clone)]
 pub struct BlockFields {
+    // Don't forget to update the Debug impl!
     #[serde(rename = "STOP_OPTION")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stop_option: Option<Vec<Value>>,
+    pub stop_option: Option<(String, ())>,
     #[serde(rename = "VARIABLE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variable: Option<Vec<Value>>,
@@ -127,8 +154,39 @@ pub struct BlockFields {
     #[serde(rename = "VALUE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
+    #[serde(rename = "LIST")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<(String, String)>,
+    #[serde(rename = "STYLE")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<(String, ())>,
     #[serde(flatten)]
     pub others: BTreeMap<String, Value>,
+}
+
+impl Debug for BlockFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("BlockFields");
+        if let Some(stop_option) = &self.stop_option {
+            s.field("stop_option", stop_option);
+        }
+        if let Some(variable) = &self.variable {
+            s.field("variable", variable);
+        }
+        if let Some(operator) = &self.operator {
+            s.field("operator", operator);
+        }
+        if let Some(value) = &self.value {
+            s.field("value", value);
+        }
+        if let Some(list) = &self.list {
+            s.field("list", list);
+        }
+        if let Some(style) = &self.style {
+            s.field("style", style);
+        }
+        s.field("others", &self.others).finish()
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]

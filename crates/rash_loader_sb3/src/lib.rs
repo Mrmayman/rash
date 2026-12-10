@@ -1,15 +1,15 @@
 use std::{
     cmp::Ordering,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Seek},
     path::Path,
 };
 
 use json::{Block, JsonBlock, JsonStruct};
 
-use rash_core::{CostumeStore, SpriteLoadData};
+use rash_core::{CostumeStore, RotationStyle, SpriteLoadData};
 use rash_vm::{
-    Input, Ptr, ScratchBlock, ScratchObject, data_types,
+    Input, ListId, Ptr, ScratchBlock, ScratchObject, data_types,
     error::{ErrorConvert, RashError, Trace},
     runtime::{CustomBlockId, ProjectBuilder, SpriteBuilder},
 };
@@ -70,6 +70,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
         let mut builder = ProjectBuilder::new();
         let mut costumes = CostumeStore::new();
         let mut variable_map = HashMap::new();
+        let mut list_map = HashMap::new();
         let mut state_map = HashMap::new();
 
         let mut custom_block_num = 0;
@@ -91,6 +92,11 @@ impl<R: Read + Seek> ProjectLoader<R> {
                 size: sprite_json.size.unwrap_or(100.0),
                 costume,
                 shown: sprite_json.visible.unwrap_or(true),
+                direction: sprite_json.direction.unwrap_or(90.0),
+                rotation_style: sprite_json
+                    .rotation_style
+                    .as_deref()
+                    .map_or(RotationStyle::AllAround, RotationStyle::from_scratch_str),
             };
 
             state_map.insert(id, state);
@@ -98,6 +104,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
             load_blocks(
                 sprite_json,
                 &mut variable_map,
+                &mut list_map,
                 &mut custom_block_num,
                 &mut sprite,
             )?;
@@ -106,7 +113,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
             builder.add_sprite(sprite);
         }
 
-        self.load_original_var_values(&mut builder, &variable_map);
+        self.load_original_var_values(&mut builder, &variable_map, &list_map);
 
         sprite_order.sort_by_key(|(_, order)| *order);
         let sprite_order = sprite_order.into_iter().map(|(id, _)| id).collect();
@@ -122,6 +129,7 @@ impl<R: Read + Seek> ProjectLoader<R> {
         &self,
         builder: &mut ProjectBuilder,
         variable_map: &HashMap<String, Ptr>,
+        list_map: &HashMap<String, ListId>,
     ) {
         for sprite in &self.json.targets {
             if sprite.is_stage {
@@ -129,27 +137,37 @@ impl<R: Read + Seek> ProjectLoader<R> {
                     .original_values
                     .extend(sprite.variables.iter().filter_map(|(k, v)| {
                         let p = variable_map.get(k)?;
-                        let val = v.get(1)?;
-                        let val = match val {
-                            Value::Bool(b) => ScratchObject::Bool(*b),
-                            Value::Number(number) => ScratchObject::Number(number.as_f64()?),
-                            Value::String(s) => {
-                                let num = data_types::string_to_number(s);
-                                if data_types::number_to_string(num).as_str() == s {
-                                    ScratchObject::Number(num)
-                                } else {
-                                    ScratchObject::String(s.into())
-                                }
-                            }
-                            _ => return None,
-                        };
+                        let val = get_value(v.get(1)?)?;
                         Some((*p, val))
+                    }));
+                builder
+                    .original_lists
+                    .extend(sprite.lists.iter().filter_map(|(k, (_, v))| {
+                        let p = list_map.get(k)?;
+                        let vals = v.iter().map(get_value).collect::<Option<Vec<_>>>()?;
+                        Some((*p, vals))
                     }));
             } else {
                 // TODO: local variables
             }
         }
     }
+}
+
+fn get_value(val: &Value) -> Option<ScratchObject> {
+    Some(match val {
+        Value::Bool(b) => ScratchObject::Bool(*b),
+        Value::Number(number) => ScratchObject::Number(number.as_f64()?),
+        Value::String(s) => {
+            let num = data_types::string_to_number(s);
+            if data_types::number_to_string(num).as_str() == s {
+                ScratchObject::Number(num)
+            } else {
+                ScratchObject::String(s.into())
+            }
+        }
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -163,9 +181,12 @@ struct CustomBlockDef {
 struct CompileContext<'a> {
     sprite_json: json::Target,
     variable_map: &'a mut HashMap<String, Ptr>,
+    list_map: &'a mut HashMap<String, ListId>,
 
     custom_block_defs: HashMap<String, CustomBlockDef>,
     custom_block_num: &'a mut usize,
+    custom_block_defined: HashSet<CustomBlockId>,
+    custom_block_used: HashMap<CustomBlockId, usize>,
 
     current_custom_block: Option<String>,
 }
@@ -177,6 +198,16 @@ impl CompileContext<'_> {
         } else {
             let ptr = Ptr(self.variable_map.len());
             self.variable_map.insert(variable.to_owned(), ptr);
+            ptr
+        }
+    }
+
+    fn get_list(&mut self, list: &str) -> ListId {
+        if let Some(ptr) = self.list_map.get(list) {
+            *ptr
+        } else {
+            let ptr = ListId(self.list_map.len());
+            self.list_map.insert(list.to_owned(), ptr);
             ptr
         }
     }
@@ -265,11 +296,10 @@ fn build_argument_names(args: &[String], names: &str) -> Result<HashMap<String, 
 fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
     match b.opcode.as_str() {
         "data_setvariableto" => {
-            // b.fields.VARIABLE[1]
             let variable_id = get::variable_field(b)?;
             let variable_ptr = ctx.get_var(variable_id);
 
-            let value = get::number(b, ctx, "VALUE").trace("Block::compile.data_setvariableto")?;
+            let value = get::object(b, ctx, "VALUE").trace("Block::compile.data_setvariableto")?;
 
             Ok(ScratchBlock::VarSet(variable_ptr, value))
         }
@@ -294,33 +324,63 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         "data_changevariableby" => {
             let variable = get::variable_field(b)?;
             let value =
-                get::number(b, ctx, "VALUE").trace("Block::compile.data_changevariableby")?;
+                get::object(b, ctx, "VALUE").trace("Block::compile.data_changevariableby")?;
             Ok(ScratchBlock::VarChange(ctx.get_var(variable), value))
         }
         "motion_gotoxy" => {
-            let x = get::number(b, ctx, "X").trace("Block::compile.motion_gotoxy")?;
-            let y = get::number(b, ctx, "Y").trace("Block::compile.motion_gotoxy")?;
+            let x = get::object(b, ctx, "X").trace("Block::compile.motion_gotoxy")?;
+            let y = get::object(b, ctx, "Y").trace("Block::compile.motion_gotoxy")?;
 
             Ok(ScratchBlock::MotionGoToXY(x, y))
         }
         "motion_setx" => {
-            let n = get::number(b, ctx, "X").trace("Block::compile.motion_setx")?;
+            let n = get::object(b, ctx, "X").trace("Block::compile.motion_setx")?;
             Ok(ScratchBlock::MotionSetX(n))
         }
         "motion_sety" => {
-            let n = get::number(b, ctx, "Y").trace("Block::compile.motion_sety")?;
+            let n = get::object(b, ctx, "Y").trace("Block::compile.motion_sety")?;
             Ok(ScratchBlock::MotionSetY(n))
         }
         "motion_changexby" => {
-            let val = get::number(b, ctx, "DX").trace("Block::compile.motion_changexby")?;
+            let val = get::object(b, ctx, "DX").trace("Block::compile.motion_changexby")?;
             Ok(ScratchBlock::MotionChangeX(val))
         }
         "motion_changeyby" => {
-            let val = get::number(b, ctx, "DY").trace("Block::compile.motion_changeyby")?;
+            let val = get::object(b, ctx, "DY").trace("Block::compile.motion_changeyby")?;
             Ok(ScratchBlock::MotionChangeY(val))
         }
         "motion_xposition" => Ok(ScratchBlock::MotionGetX),
         "motion_yposition" => Ok(ScratchBlock::MotionGetY),
+        "motion_setrotationstyle" => {
+            let style = b
+                .fields
+                .style
+                .as_ref()
+                .ok_or(RashError::field_not_found("self.fields.style"))
+                .trace("Block::compile.motion_setrotationstyle")?;
+            let style = RotationStyle::from_scratch_str(&style.0);
+            Ok(ScratchBlock::MotionSetRotationStyle(style))
+        }
+        "motion_pointindirection" => {
+            let direction =
+                get::object(b, ctx, "DIRECTION").trace("Block::compile.motion_pointindirection")?;
+            Ok(ScratchBlock::MotionSetDirection(direction))
+        }
+        "motion_turnright" => {
+            let direction =
+                get::object(b, ctx, "DEGREES").trace("Block::compile.motion_turnright")?;
+            Ok(ScratchBlock::MotionTurnCw(direction))
+        }
+        "motion_turnleft" => {
+            let direction =
+                get::object(b, ctx, "DEGREES").trace("Block::compile.motion_turnleft")?;
+            Ok(ScratchBlock::MotionTurnCcw(direction))
+        }
+        "motion_movesteps" => {
+            let steps = get::object(b, ctx, "STEPS").trace("Block::compile.motion_movesteps")?;
+            Ok(ScratchBlock::MotionMoveSteps(steps))
+        }
+        "motion_direction" => Ok(ScratchBlock::MotionGetDirection),
         "looks_show" => Ok(ScratchBlock::LooksSetShown(true)),
         "looks_hide" => Ok(ScratchBlock::LooksSetShown(false)),
         "control_if" => control::c_if(b, ctx),
@@ -328,46 +388,27 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
         "control_repeat" => control::repeat(b, ctx),
         "control_repeat_until" => control::repeat_until(b, ctx),
         "control_forever" => control::forever(b, ctx),
+        "control_stop" => control::stop(b),
+        "control_wait_until" => get::object(b, ctx, "CONDITION")
+            .trace("Block::compile.control_wait_until")
+            .map(ScratchBlock::ControlWaitUntil),
         "looks_say" => {
             // TODO: implement this properly
             let message = get::string(b, ctx, "MESSAGE").trace("Block::compile.looks_say")?;
             Ok(ScratchBlock::LogPrint(message))
         }
-        "control_stop" => {
-            const T: &str = "Block::compile.data_setvariableto";
-            let stop_option = b
-                .fields
-                .stop_option
-                .as_deref()
-                .ok_or(RashError::field_not_found("b.fields.STOP_OPTION"))
-                .trace(T)?;
-            let option = stop_option
-                .first()
-                .ok_or(RashError::field_not_found("b.fields.STOP_OPTION[0]"))
-                .trace(T)?;
-            let s = option.as_str();
-
-            if s == Some("this script") {
-                Ok(ScratchBlock::ControlStopThisScript)
-            } else if s == Some("all") {
-                println!("TODO: Stop all");
-                Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))
-            } else if s == Some("other scripts in sprite") {
-                println!("TODO: Stop other scripts in sprite");
-                Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))
-            } else {
-                unreachable!();
-            }
-        }
         "sensing_dayssince2000" => Ok(ScratchBlock::SensingDaysSince2000),
         "sensing_mousedown" => Ok(ScratchBlock::SensingMouseDown),
+        "sensing_mousex" => Ok(ScratchBlock::SensingMouseX),
+        "sensing_mousey" => Ok(ScratchBlock::SensingMouseY),
         "procedures_call" => {
             let block = ctx.get_custom_block(b)?;
+            ctx.custom_block_used.insert(block.id, block.args.len());
 
             let args: Result<Vec<Input>, Sb3Error> = block
                 .args
                 .iter()
-                .map(|n| get::number(b, ctx, n).trace("Block::compile.procedures_call"))
+                .map(|n| get::object(b, ctx, n).trace("Block::compile.procedures_call"))
                 .collect();
             let args = args?;
 
@@ -378,6 +419,40 @@ fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Er
             })
         }
         "argument_reporter_string_number" => blocks::argument_reporter(b, ctx),
+        "data_deletealloflist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            Ok(ScratchBlock::ListClear(list_id))
+        }
+        "data_addtolist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_addtolist")?;
+            Ok(ScratchBlock::ListPush(list_id, obj))
+        }
+        "data_itemnumoflist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_itemnumoflist")?;
+            Ok(ScratchBlock::ListIndexOf(list_id, obj))
+        }
+        "data_listcontainsitem" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            let obj = get::object(b, ctx, "ITEM").trace("Block::compile.data_itemnumoflist")?;
+            Ok(ScratchBlock::ListContains(list_id, obj))
+        }
+        "data_lengthoflist" => {
+            let list_id = get::list_field(b)?;
+            let list_id = ctx.get_list(list_id);
+            Ok(ScratchBlock::ListLength(list_id))
+        }
+        "data_itemoflist" => {
+            let list = get::list_field(b)?;
+            let list_id = ctx.get_list(list);
+            let index = get::object(b, ctx, "INDEX").trace("Block::compile.data_itemoflist")?;
+            Ok(ScratchBlock::ListRead(list_id, index))
+        }
         _ => {
             println!("Unknown opcode: {}\n{b:#?}\n", b.opcode);
             Ok(ScratchBlock::OpAdd(0.0.into(), 0.0.into()))

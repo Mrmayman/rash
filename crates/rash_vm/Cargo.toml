@@ -23,5 +23,6 @@ pastey = "0.2"
 bimap = "0.6"
 ecow = "=0.3.1" # Pinned version since crucial for ABI stability
 libc = "0.2"
+bitflags = "2.*"
 
 # target-lexicon = "0.13"

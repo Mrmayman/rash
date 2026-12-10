@@ -42,13 +42,14 @@ macro_rules! env_config {
 /// Naming: fast_nan -> `RASH_FAST_NAN`
 ///
 /// Set these to 1 or `true` to enable
-mod config {
+pub mod config {
     env_config!(fast_nan);
     env_config!(fast_division);
     env_config!(skip_inline);
 
     env_config!(print_blocks);
     env_config!(print_ir);
+    env_config!(profile_frame);
 }
 
 mod analysis_passes;
@@ -63,6 +64,7 @@ pub mod error;
 mod gapvec;
 mod input_primitives;
 mod jit_func;
+mod lists;
 pub mod runtime;
 mod variable_storage;
 
@@ -72,12 +74,13 @@ mod tests;
 pub use callbacks::print_function_addresses;
 pub use compiler::ScratchBlock;
 pub use data_types::ScratchObject;
-pub use input_primitives::{Input, Ptr};
+pub use input_primitives::{Input, ListId, Ptr};
 pub use rash_core::*;
 pub use runtime::{ProjectBuilder, Runtime, Script, SpriteBuilder};
 
-pub fn print_memory(memory: &[ScratchObject]) {
-    println!("memory: {:X}", memory.as_ptr() as usize);
+pub fn print_memory(vm: &Runtime) {
+    let memory = vm.get_memory();
+    println!("\n==== VARS (ptr: 0x{:x}) ====", memory.as_ptr() as usize);
 
     // Only print the changed values that aren't zero.
     let print_until_idx = memory
@@ -88,10 +91,26 @@ pub fn print_memory(memory: &[ScratchObject]) {
         .map(|(i, _)| i);
     if let Some(print_until_idx) = print_until_idx {
         for (i, obj) in memory.iter().enumerate().take(print_until_idx + 1) {
-            println!("{i}: {obj:?}");
+            println!("var{i}: {obj:?}");
         }
     }
     println!("...: {:?}", ScratchObject::Number(0.0));
+
+    println!("\n==== LISTS ====");
+    for id in 0..vm.num_lists() {
+        println!("list{id}: {:?}", vm.get_list(ListId(id)));
+    }
+}
+
+pub fn print_hex<T>(value: &T) {
+    let bytes =
+        unsafe { std::slice::from_raw_parts(value as *const T as *const u8, size_of::<T>()) };
+
+    for byte in bytes {
+        print!("{:02x} ", byte);
+    }
+
+    println!();
 }
 
 pub mod builder {

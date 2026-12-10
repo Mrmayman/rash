@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Input,
-    analysis_passes::inline_inner,
+    analysis_passes::{called_block_counts, inline_inner},
     runtime::{CustomBlock, MaybeCompiled, Script},
 };
 use std::collections::HashSet;
@@ -76,9 +76,30 @@ fn inline(fx: &mut Fixture, child_to_parents: &[(CustomBlockId, Vec<CustomBlockI
         .map(|((id, _), parents)| (*id, parents))
         .collect();
 
+    let call_site_counts: HashMap<CustomBlockId, usize> = child_to_parents
+        .iter()
+        .zip(&parent_sets)
+        .map(|((child, raw_parents), unique_parents)| {
+            let actual_calls: usize = unique_parents
+                .iter()
+                .filter_map(|p| match &fx.blocks[p.0].script {
+                    MaybeCompiled::ToCompile(s) => Some(
+                        called_block_counts(&s.blocks)
+                            .get(child)
+                            .copied()
+                            .unwrap_or(0),
+                    ),
+                    MaybeCompiled::Compiled(_) => None,
+                })
+                .sum();
+            (*child, actual_calls.max(raw_parents.len()))
+        })
+        .collect();
+
     let mut inlined = false;
     inline_inner(
         &calls,
+        &call_site_counts,
         &mut fx.blocks,
         |w, id| &w[id.0],
         |w, id| w[id.0].is_screen_refresh,
@@ -270,6 +291,7 @@ fn has_call(flag: &MaybeCompiled) -> bool {
                 {
                     found = true;
                 }
+                true
             },
             false,
         );
@@ -288,7 +310,7 @@ fn chain_is_fully_inlined_across_rounds() {
         custom_block(C, vec![set(X, 1.0)]),
     ]);
 
-    builder.analyze_custom_blocks();
+    builder.analyze();
 
     assert!(flag_has_call(&builder));
 }
@@ -301,7 +323,7 @@ fn inlined_away_caller_does_not_block_inlining_its_callee() {
         custom_block(B, vec![set(X, 1.0)]),
     ]);
 
-    builder.analyze_custom_blocks();
+    builder.analyze();
 
     assert!(flag_has_call(&builder));
     assert!(!has_call(
@@ -316,7 +338,7 @@ fn recursive_block_is_not_inlined() {
         custom_block(A, vec![set(X, 1.0), call(A)]),
     ]);
 
-    builder.analyze_custom_blocks();
+    builder.analyze();
 
     assert!(flag_has_call(&builder));
 }
@@ -331,7 +353,7 @@ fn leaf_called_from_recursive_block_is_inlined_into_it() {
         custom_block(B, vec![set(X, 1.0)]),
     ]);
 
-    builder.analyze_custom_blocks();
+    builder.analyze();
 
     assert!(flag_has_call(&builder)); // A is still called
     let MaybeCompiled::ToCompile(a) = &builder.runtime.scripts.custom_blocks[A.0].1.script else {

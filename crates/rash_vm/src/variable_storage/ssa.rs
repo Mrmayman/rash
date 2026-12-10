@@ -10,10 +10,9 @@ use cranelift::{
 
 use crate::{
     Ptr, ScratchObject,
-    compiler::VarTypeChecked,
     constant_set::ConstantMap,
     data_types::{ID_BOOL, ID_NUMBER, ID_STRING},
-    effects::{Effects, VariableWrite},
+    effects::{Effects, SkipFlags, VarTypeChecked, VariableWrite},
     input_primitives::{CompObj, CompStr, ScratchValue},
     variable_storage::VariableSlot,
 };
@@ -24,7 +23,8 @@ use crate::{
 /// while generating code.
 #[derive(Clone)]
 pub struct SsaVarStore {
-    variable_vals: HashMap<Ptr, VariableSlot>,
+    // bool: Was written to
+    variable_vals: HashMap<Ptr, (VariableSlot, bool)>,
 }
 
 impl SsaVarStore {
@@ -61,7 +61,8 @@ impl SsaVarStore {
                 }
                 VarTypeChecked::Bool => {
                     let raw = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
-                    let val = builder.ins().band_imm_u(raw, 0xff); // Fixes a UB issue (garbage data)
+                    let ff = constants.get_int(0xff, builder);
+                    let val = builder.ins().band(raw, ff); // Fixes a UB issue (garbage data)
                     ScratchValue::Bool(val)
                 }
                 VarTypeChecked::String => {
@@ -78,13 +79,7 @@ impl SsaVarStore {
                 }
             };
 
-            variable_vals.insert(
-                var,
-                VariableSlot {
-                    val,
-                    skip_nan: external_env.skip_nan,
-                },
-            );
+            variable_vals.insert(var, (VariableSlot::new(val, external_env.skip), false));
         }
 
         Self { variable_vals }
@@ -97,7 +92,7 @@ impl SsaVarStore {
             "variable {ptr:?} should be valid!\nvariables: {:?}",
             self.variable_vals
         );
-        *val.unwrap()
+        val.unwrap().0
     }
 }
 
@@ -123,7 +118,7 @@ impl super::VarStore for SsaVarStore {
             self.variable_vals
         );
 
-        *self.variable_vals.get_mut(&ptr).unwrap() = value;
+        *self.variable_vals.get_mut(&ptr).unwrap() = (value, true);
     }
 
     fn get_type(&self, ptr: Ptr) -> VariableWrite {
@@ -131,7 +126,12 @@ impl super::VarStore for SsaVarStore {
     }
 
     fn extend(&mut self, info: Vec<(Ptr, VariableSlot)>) {
-        self.variable_vals.extend(info);
+        for (ptr, slot) in info {
+            self.variable_vals
+                .entry(ptr)
+                .and_modify(|n| *n = (slot, true))
+                .or_insert_with(|| (slot, true));
+        }
     }
 
     fn get(&self, ptr: Ptr, _: &mut FunctionBuilder<'_>, _: &mut ConstantMap) -> VariableSlot {
@@ -145,11 +145,14 @@ impl super::VarStore for SsaVarStore {
         memory: &[ScratchObject],
         effects: &Effects,
     ) {
-        for (ptr, val) in self.variable_vals.iter().filter(|n| {
+        for (ptr, (val, modified)) in self.variable_vals.iter().filter(|n| {
             effects.is_unknown
                 || effects.reads.contains(n.0)
                 || effects.writes.get(n.0).is_some_and(|n| n.direct)
         }) {
+            if !modified {
+                continue;
+            }
             let ptr = ptr.constant(constants, builder, memory);
 
             match &val.val {
@@ -191,7 +194,7 @@ impl super::VarStore for SsaVarStore {
         memory: &[ScratchObject],
         effects: &Effects,
     ) {
-        for (var, val) in &mut self.variable_vals {
+        for (var, (val, _)) in &mut self.variable_vals {
             let ptr = var.constant(constants, builder, memory);
             let write = effects.writes.get(var).copied();
 
@@ -200,24 +203,28 @@ impl super::VarStore for SsaVarStore {
                 let i2 = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
                 let i3 = builder.ins().load(I64, MemFlagsData::new(), ptr, 16);
 
-                *val = VariableSlot::normal(ScratchValue::Object(CompObj([i1, i2, i3])));
+                *val = VariableSlot::new(
+                    ScratchValue::Object(CompObj([i1, i2, i3])),
+                    SkipFlags::empty(),
+                );
                 continue;
             }
             let Some(write) = write else { continue };
             match write.ty {
                 VarTypeChecked::Number => {
                     let i2 = builder.ins().load(F64, MemFlagsData::new(), ptr, 8);
-                    *val = VariableSlot::normal(ScratchValue::Num(i2));
+                    *val = VariableSlot::new(ScratchValue::Num(i2), write.skip);
                 }
                 VarTypeChecked::Bool => {
                     let raw = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
-                    let i2 = builder.ins().band_imm_u(raw, 0xff); // Fixes a UB issue (garbage data)
-                    *val = VariableSlot::normal(ScratchValue::Bool(i2));
+                    let ff = constants.get_int(0xff, builder);
+                    let i2 = builder.ins().band(raw, ff); // Fixes a UB issue (garbage data)
+                    *val = VariableSlot::new(ScratchValue::Bool(i2), write.skip);
                 }
                 VarTypeChecked::String => {
                     let i2 = builder.ins().load(I64, MemFlagsData::new(), ptr, 8);
                     let i3 = builder.ins().load(I64, MemFlagsData::new(), ptr, 16);
-                    *val = VariableSlot::normal(ScratchValue::String(CompStr([i2, i3])));
+                    *val = VariableSlot::new(ScratchValue::String(CompStr([i2, i3])), write.skip);
                 }
                 VarTypeChecked::Object => unreachable!(),
             }

@@ -22,13 +22,30 @@ impl ScratchBlock {
             ScratchBlock::VarSet(ptr, input) => format!("{ptr:?} = {}", input.format(0)),
             ScratchBlock::VarChange(ptr, input) => format!("{ptr:?} += {}", input.format(0)),
             ScratchBlock::VarRead(ptr) => format!("{ptr:?}"),
+            ScratchBlock::ListClear(ptr) => format!("{ptr:?}.clear()"),
+            ScratchBlock::ListPush(ptr, input) => format!("{ptr:?}.push({})", input.format(0)),
+            ScratchBlock::ListAsValue(ptr) => format!("{ptr:?}.as_value()"),
+            ScratchBlock::ListLength(ptr) => format!("{ptr:?}.len()"),
+            ScratchBlock::ListContains(ptr, input) => {
+                format!("{ptr:?}.contains({})", input.format(0))
+            }
+            ScratchBlock::ListIndexOf(ptr, input) => {
+                format!("{ptr:?}.index_of({})", input.format(0))
+            }
+            ScratchBlock::ListRead(ptr, input) => format!("{ptr:?}[{}]", input.format(0)),
+            ScratchBlock::MotionSetRotationStyle(style) => {
+                format!("motion.set_rotation_style({})", style.to_scratch_str())
+            }
             ScratchBlock::LocalsGet(n) => format!("l{n}"),
+            ScratchBlock::ControlWaitUntil(i) => func_call_inner("wait_until", &[i]),
             ScratchBlock::OpAdd(input, input1) => op_inner("+", input, input1),
             ScratchBlock::OpSub(input, input1) => op_inner("-", input, input1),
             ScratchBlock::OpMul(input, input1) => op_inner("*", input, input1),
             ScratchBlock::OpDiv(input, input1) => op_inner("/", input, input1),
-            ScratchBlock::SensingDaysSince2000 => func_call_inner("days_since_2000", &[]),
-            ScratchBlock::SensingMouseDown => func_call_inner("is_mouse_down", &[]),
+            ScratchBlock::SensingDaysSince2000 => "days_since_2000()".to_owned(),
+            ScratchBlock::SensingMouseDown => "is_mouse_down()".to_owned(),
+            ScratchBlock::SensingMouseX => "mouse_x()".to_owned(),
+            ScratchBlock::SensingMouseY => "mouse_y()".to_owned(),
             ScratchBlock::OpRound(input) => func_call_inner("round", &[input]),
             ScratchBlock::OpStrJoin(input, input1) => func_call_inner("str.join", &[input, input1]),
             ScratchBlock::OpMod(input, input1) => op_inner("mod", input, input1),
@@ -50,9 +67,14 @@ impl ScratchBlock {
             ScratchBlock::OpLog(input) => func_call_inner("log", &[input]),
             ScratchBlock::OpExp(input) => func_call_inner("e^", &[input]),
             ScratchBlock::OpExp10(input) => func_call_inner("10^", &[input]),
-            ScratchBlock::OpCmp(input, input1, Ordering::Greater) => op_inner(">", input, input1),
-            ScratchBlock::OpCmp(input, input1, Ordering::Less) => op_inner("<", input, input1),
-            ScratchBlock::OpCmp(input, input1, Ordering::Equal) => op_inner("==", input, input1),
+            ScratchBlock::OpCmp(input, input1, ord) => {
+                let op = match ord {
+                    Ordering::Greater => ">",
+                    Ordering::Less => "<",
+                    Ordering::Equal => "==",
+                };
+                op_inner(op, input, input1)
+            }
             ScratchBlock::OpRandom(input, input1) => func_call_inner("random", &[input, input1]),
             ScratchBlock::OpStrLetterOf(input, input1) => {
                 func_call_inner("str.letter_of", &[input, input1])
@@ -129,6 +151,19 @@ impl ScratchBlock {
                 "looks.hide()"
             }
             .to_owned(),
+            ScratchBlock::MotionGetDirection => "motion.direction".to_owned(),
+            ScratchBlock::MotionSetDirection(input) => {
+                format!("motion.direction = {}", input.format(0))
+            }
+            ScratchBlock::MotionTurnCw(input) => {
+                format!("motion.direction += {}", input.format(0))
+            }
+            ScratchBlock::MotionTurnCcw(input) => {
+                format!("motion.direction -= {}", input.format(0))
+            }
+            ScratchBlock::MotionMoveSteps(input) => {
+                format!("motion.move_steps({})", input.format(0))
+            }
         };
 
         format!("{}{out}", " ".repeat(indent * 4))

@@ -10,7 +10,9 @@ use cranelift::{
 
 use crate::{
     ScratchBlock, callbacks,
-    compiler::{Compiler, VarTypeChecked},
+    compiler::Compiler,
+    data_types::ScratchCmp,
+    effects::VarTypeChecked,
     input_primitives::{CompStr, Input, ScratchValue},
 };
 
@@ -28,11 +30,17 @@ impl Compiler<'_> {
             return self.constants.get_int(i64::from(out == comp), builder);
         }
 
-        let var_checker = |ptr| self.vars.get_type(ptr);
-        let local_checker = |n| self.get_local_type(n);
+        let check_var = |ptr| self.vars.get_type(ptr);
+        let check_local = |n| self.get_local_type(n);
+        let check_list = &|n| self.lists.get_type(n);
+        let check_args = |i| crate::effects::VariableWrite::from(self.args_list[i]);
 
-        let at = a.expected_type(var_checker, local_checker).ty;
-        let bt = b.expected_type(var_checker, local_checker).ty;
+        let at = a
+            .expected_type(&check_var, &check_local, &check_list, &check_args)
+            .ty;
+        let bt = b
+            .expected_type(&check_var, &check_local, &check_list, &check_args)
+            .ty;
 
         // Primitive checks involving numbers/bools,
         // based on our smart (conservative) type analysis
@@ -51,14 +59,16 @@ impl Compiler<'_> {
 
                 // If neither operand can be NaN, the IEEE result is already correct.
                 let can_a_nan = a.could_be_nan(
-                    |ptr| self.vars.get_type(ptr),
-                    |n| self.get_local_type(n),
-                    &self.args_list,
+                    &mut |ptr| self.vars.get_type(ptr),
+                    &|n| self.get_local_type(n),
+                    &|n| self.lists.get_type(n),
+                    &|i| crate::effects::VariableWrite::from(self.args_list[i]),
                 );
                 let can_b_nan = b.could_be_nan(
-                    |ptr| self.vars.get_type(ptr),
-                    |n| self.get_local_type(n),
-                    &self.args_list,
+                    &mut |ptr| self.vars.get_type(ptr),
+                    &|n| self.get_local_type(n),
+                    &|n| self.lists.get_type(n),
+                    &|i| crate::effects::VariableWrite::from(self.args_list[i]),
                 );
 
                 let res = match (can_a_nan, can_b_nan) {
@@ -144,7 +154,8 @@ impl Compiler<'_> {
             &[a1, a2, a3, b1, b2, b3],
         );
         let r = builder.inst_results(inst)[0];
-        let out = builder.ins().icmp_imm_u(IntCC::Equal, r, comp as i64);
+        let comp = self.constants.get_int(comp as i64, builder);
+        let out = builder.ins().icmp(IntCC::Equal, r, comp);
         builder.ins().uextend(I64, out)
     }
 
@@ -208,7 +219,6 @@ impl Compiler<'_> {
         b: &Input,
         builder: &mut FunctionBuilder<'_>,
     ) -> CompStr {
-        // Get strings
         let a = a.get_string(self, builder);
         let b = b.get_string(self, builder);
 
@@ -219,10 +229,7 @@ impl Compiler<'_> {
             &[],
             &[a, b, self.temp_slot4.0],
         );
-        // Read resulting string
-        let i1 = builder.ins().stack_load(I64, I64, self.temp_slot4.1, 0);
-        let i2 = builder.ins().stack_load(I64, I64, self.temp_slot4.1, 8);
-        CompStr([i1, i2])
+        self.temp_slot_read_str(builder)
     }
 
     pub fn dbg_log(&mut self, msg: &Input, builder: &mut FunctionBuilder<'_>) {
@@ -262,9 +269,25 @@ impl Compiler<'_> {
     }
 
     pub fn op_str_len(&mut self, input: &Input, builder: &mut FunctionBuilder<'_>) -> ScratchValue {
+        let unicode = input.could_be_utf16(
+            &mut |p| self.vars.get_type(p),
+            &|p| self.get_local_type(p),
+            &|n| self.lists.get_type(n),
+            &|a| self.args_list[a].into(),
+        );
         let input = input.get_string(self, builder);
 
-        let inst = self.call_function(builder, callbacks::string::LEN, &[I64], &[I64], &[input]);
+        let inst = self.call_function(
+            builder,
+            if unicode {
+                callbacks::string::LEN_UNICODE
+            } else {
+                callbacks::string::LEN_ASCII
+            },
+            &[I64],
+            &[I64],
+            &[input],
+        );
         let res = builder.inst_results(inst)[0];
         let res = builder.ins().fcvt_from_sint(F64, res);
         ScratchValue::Num(res)
@@ -298,20 +321,27 @@ impl Compiler<'_> {
         string: &Input,
         builder: &mut FunctionBuilder<'_>,
     ) -> CompStr {
+        let is_utf16 = string.could_be_utf16(
+            &mut |p| self.vars.get_type(p),
+            &|p| self.get_local_type(p),
+            &|n| self.lists.get_type(n),
+            &|a| self.args_list[a].into(),
+        );
         let string = string.get_string(self, builder);
         let letter = letter.get_number(self, builder);
 
         self.call_function(
             builder,
-            callbacks::string::LETTER,
+            if is_utf16 {
+                callbacks::string::LETTER_UNICODE
+            } else {
+                callbacks::string::LETTER_ASCII
+            },
             &[I64, F64, I64],
             &[],
             &[string, letter, self.temp_slot4.0],
         );
-
-        let i1 = builder.ins().stack_load(I64, I64, self.temp_slot4.1, 0);
-        let i2 = builder.ins().stack_load(I64, I64, self.temp_slot4.1, 8);
-        CompStr([i1, i2])
+        self.temp_slot_read_str(builder)
     }
 
     pub fn op_str_contains(

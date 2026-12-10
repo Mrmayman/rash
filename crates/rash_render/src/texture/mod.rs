@@ -8,8 +8,6 @@ pub struct Texture {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
     pub bind_group: wgpu::BindGroup,
-    pub name: String,
-    pub hash: String,
     pub rotation_center_x: f64,
     pub rotation_center_y: f64,
     pub width: u32,
@@ -99,8 +97,6 @@ impl Texture {
         }
 
         Self {
-            name: costume.name.clone(),
-            hash: costume.hash.clone(),
             texture,
             view,
             bind_group,

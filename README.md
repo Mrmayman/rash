@@ -55,6 +55,8 @@ Debug printing:
 - `RASH_PRINT_IR`: prints cranelift IR of the compiled code
 - `RASH_PRINT_FUNCTIONS`: prints IR IDs of the callback functions
 - `RASH_PRINT_MEMORY`: prints memory values after the project terminates
+- `RASH_PROFILE_FRAME`: prints a top-down tree of what's consuming your frametime,
+  every frame, including custom block calls and *their* calls.
 
 # Technical details
 

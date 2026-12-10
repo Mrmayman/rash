@@ -9,11 +9,20 @@ use ecow::EcoString;
 
 use crate::{
     callbacks,
-    compiler::{Compiler, FunctionArg, ScratchBlock, VarTypeChecked},
+    compiler::{Compiler, ScratchBlock},
     constant_set::ConstantMap,
     data_types::{ID_BOOL, ID_NUMBER, ID_STRING, ScratchObject},
-    effects::VariableWrite,
+    effects::{SkipFlags, TypeLattice, VarTypeChecked, VariableWrite},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ListId(pub usize);
+
+impl std::fmt::Debug for ListId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "list{}", self.0)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ptr(pub usize);
@@ -116,24 +125,74 @@ impl From<Ptr> for Input {
 }
 
 impl Input {
-    pub(crate) fn could_be_nan(
+    pub(crate) fn get_skip<T: TypeLattice>(
         &self,
-        vartype: impl FnMut(Ptr) -> VariableWrite,
-        localtype: impl Fn(usize) -> VariableWrite,
-        args_list: &[FunctionArg],
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
+        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        listtype: &impl Fn(ListId) -> VariableWrite<T>,
+        args_list: &impl Fn(usize) -> VariableWrite<T>,
+    ) -> SkipFlags {
+        let skip_nan = !self.could_be_nan(vartype, localtype, listtype, args_list);
+        let skip_utf16 = !self.could_be_utf16(vartype, localtype, listtype, args_list);
+        SkipFlags::new(skip_nan, skip_utf16)
+    }
+
+    pub(crate) fn could_be_nan<T: TypeLattice>(
+        &self,
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
+        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        listtype: &impl Fn(ListId) -> VariableWrite<T>,
+        args_list: &impl Fn(usize) -> VariableWrite<T>,
     ) -> bool {
         match self {
             Input::Obj(obj) => obj.convert_to_number().is_nan(),
             Input::Block(block) => {
-                if let ScratchBlock::FunctionGetArg(idx) = **block
-                    && let Some(arg) = args_list.get(idx)
-                {
-                    return !arg.skip_nan;
+                if let ScratchBlock::FunctionGetArg(idx) = **block {
+                    return !args_list(idx).skip.contains(SkipFlags::NAN);
                 }
                 block
-                    .return_type(vartype, localtype)
-                    .is_none_or(|n| !n.skip_nan)
+                    .return_type(vartype, localtype, listtype, args_list)
+                    .is_none_or(|n| !n.skip.contains(SkipFlags::NAN))
             }
+        }
+    }
+
+    pub(crate) fn could_be_utf16<T: TypeLattice>(
+        &self,
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
+        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        listtype: &impl Fn(ListId) -> VariableWrite<T>,
+        args_list: &impl Fn(usize) -> VariableWrite<T>,
+    ) -> bool {
+        match self {
+            Input::Obj(obj) => !obj.skip_utf16(),
+            Input::Block(block) => {
+                if let ScratchBlock::FunctionGetArg(idx) = **block {
+                    return !args_list(idx).skip.contains(SkipFlags::UTF16);
+                }
+                block
+                    .return_type(vartype, localtype, listtype, args_list)
+                    .is_none_or(|n| !n.skip.contains(SkipFlags::UTF16))
+            }
+        }
+    }
+
+    pub fn expected_type<T: TypeLattice>(
+        &self,
+        mut vartype: &impl Fn(Ptr) -> VariableWrite<T>,
+        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        listtype: &impl Fn(ListId) -> VariableWrite<T>,
+        args: &impl Fn(usize) -> VariableWrite<T>,
+    ) -> VariableWrite<T> {
+        match self {
+            Input::Obj(o) => VariableWrite {
+                ty: T::from_var_type(Some(o.get_type())),
+                skip: o.get_skip(),
+                direct: true,
+            },
+            Input::Block(b) => b
+                .return_type(&mut vartype, localtype, listtype, args)
+                .expect("Shouldn't take return value of non-returning block"),
         }
     }
 
@@ -185,7 +244,32 @@ impl Input {
         }
     }
 
-    pub(crate) fn get_number_int(
+    pub(crate) fn get_number_int_round(
+        &self,
+        compiler: &mut Compiler,
+        builder: &mut FunctionBuilder<'_>,
+    ) -> Value {
+        match self {
+            Input::Obj(scratch_object) => {
+                let num = scratch_object.convert_to_number();
+                compiler
+                    .constants
+                    .get_int(if num.is_nan() { 0 } else { num.round() as i64 }, builder)
+            }
+            Input::Block(scratch_block) => {
+                let num = compiler
+                    .compile_block(scratch_block, builder)
+                    .unwrap()
+                    .get_number(compiler, builder);
+                let half = compiler.constants.get_float(0.5, builder);
+                let add_half = builder.ins().fadd(num, half);
+                // NaN automatically becomes zero
+                builder.ins().fcvt_to_sint_sat(I64, add_half)
+            }
+        }
+    }
+
+    pub(crate) fn get_number_int_floor(
         &self,
         compiler: &mut Compiler,
         builder: &mut FunctionBuilder<'_>,
@@ -216,9 +300,10 @@ impl Input {
     ) {
         if !crate::config::fast_nan()
             && self.could_be_nan(
-                |ptr| compiler.vars.get_type(ptr),
-                |n| compiler.get_local_type(n),
-                &compiler.args_list,
+                &mut |ptr| compiler.vars.get_type(ptr),
+                &|n| compiler.get_local_type(n),
+                &|n| compiler.lists.get_type(n),
+                &|n| compiler.args_list[n].into(),
             )
         {
             let is_not_nan = builder.ins().fcmp(FloatCC::Ordered, *num, *num);
@@ -291,7 +376,6 @@ impl Input {
     ) -> CompObj {
         match self {
             Input::Obj(scratch_object) => {
-                // Transmute to ints
                 let scratch_object = scratch_object.clone();
                 let is_str = scratch_object.is_heap_allocated();
 
@@ -360,23 +444,6 @@ impl Input {
         }
     }
 
-    pub fn expected_type(
-        &self,
-        vartype: impl FnMut(Ptr) -> VariableWrite,
-        localtype: impl Fn(usize) -> VariableWrite,
-    ) -> VariableWrite {
-        match self {
-            Input::Obj(o) => VariableWrite {
-                ty: Some(o.get_type()).into(),
-                skip_nan: !o.convert_to_number().is_nan(),
-                direct: true,
-            },
-            Input::Block(b) => b
-                .return_type(vartype, localtype)
-                .expect("Shouldn't take return value of non-returning block"),
-        }
-    }
-
     pub(crate) fn get_value(
         &self,
         compiler: &mut Compiler,
@@ -392,9 +459,8 @@ impl Input {
                     let b = compiler.constants.get_int(*b as i64, builder);
                     ScratchValue::Bool(b)
                 }
-                ScratchObject::String(smol_str) => {
-                    let rtstr =
-                        unsafe { std::mem::transmute::<EcoString, RtStr>(smol_str.clone()) };
+                ScratchObject::String(s) => {
+                    let rtstr = unsafe { std::mem::transmute::<EcoString, RtStr>(s.clone()) };
 
                     compiler
                         .static_strings
@@ -574,18 +640,18 @@ impl ScratchValue {
 
     fn get_bool(&self, compiler: &mut Compiler, builder: &mut FunctionBuilder<'_>) -> Value {
         match self {
+            // (*n != 0.0 && !n.is_nan()) as i64
             ScratchValue::Num(value) => {
-                // (*n != 0.0 && !n.is_nan()) as i64
+                let zero = compiler.constants.get_int(0, builder);
 
                 // In Scratch, -0.0 is truthy. But IEEE 754 says -0.0 == +0.0.
                 // So we bitcast and check against raw bits of +0.0 (which is just 0)
                 let bits = builder.ins().bitcast(I64, MemFlagsData::new(), *value);
-                let is_not_zero = builder.ins().icmp_imm_u(IntCC::NotEqual, bits, 0);
+                let is_not_zero = builder.ins().icmp(IntCC::NotEqual, bits, zero);
                 let is_not_nan = builder.ins().fcmp(FloatCC::Equal, *value, *value);
 
                 let res = builder.ins().band(is_not_zero, is_not_nan);
                 let one = compiler.constants.get_int(1, builder);
-                let zero = compiler.constants.get_int(0, builder);
 
                 builder.ins().select(res, one, zero)
             }
@@ -616,9 +682,7 @@ impl ScratchValue {
                     &[],
                     &[i1, i2, compiler.temp_slot4.0],
                 );
-                let i1 = builder.ins().stack_load(I64, I64, compiler.temp_slot4.1, 0);
-                let i2 = builder.ins().stack_load(I64, I64, compiler.temp_slot4.1, 8);
-                ScratchValue::String(CompStr([i1, i2]))
+                ScratchValue::String(compiler.temp_slot_read_str(builder))
             }
             ScratchValue::Object(obj) => {
                 let [i1, i2, i3] = obj.0;

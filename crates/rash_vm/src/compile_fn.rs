@@ -7,12 +7,11 @@ use cranelift::{
         control::ControlPlane,
         ir::{
             ExternalName, Function, MemFlagsData, StackSlotData, StackSlotKind, UserFuncName,
-            types::{F64, I8},
+            types::F64,
         },
     },
     prelude::{
-        AbiParam, Block, Configurable, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC,
-        Signature,
+        Block, Configurable, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC,
         isa::{CallConv, TargetIsa},
         settings,
         types::I64,
@@ -23,13 +22,15 @@ use ecow::EcoString;
 use crate::{
     Ptr,
     callbacks::{self, declare_callbacks},
-    compiler::{Compiler, FuncMap, FunctionArg, ScratchBlock, VarTypeChecked},
+    compiler::{Compiler, FuncMap, ScratchBlock, lists::ListManager},
     config::{print_blocks, print_ir},
     data_types::ScratchObject,
-    effects::{Effects, VariableWrite},
+    effects::{Effects, VarTypeChecked, VariableWrite},
     input_primitives::{CompObj, CompStr, ScratchValue},
     jit_func::JitArgs,
+    lists::ScratchListDummy,
     runtime::{CustomBlockId, ScratchThread},
+    variable_storage::VariableSlot,
 };
 use rash_core::SpriteId;
 
@@ -42,6 +43,8 @@ use rash_core::SpriteId;
 pub fn compile(
     script: &[ScratchBlock],
     memory: &[ScratchObject],
+    lists: &[ScratchListDummy],
+    lists_ty: &[VariableWrite],
     id: SpriteId,
     num_args: usize,
     is_inherently_pausable: bool,
@@ -50,8 +53,9 @@ pub fn compile(
     arg_types: &[VariableWrite],
 ) -> (ScratchThread, Vec<EcoString>) {
     let isa = get_isa();
-
-    let (mut func, call_conv) = create_function(&*isa);
+    let call_conv = CallConv::triple_default(isa.triple());
+    let mut func =
+        Function::with_name_signature(UserFuncName::default(), JitArgs::get_signature(call_conv));
     let func_map = declare_callbacks(&mut func);
     let mut func_ctx = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut func, &mut func_ctx);
@@ -81,6 +85,7 @@ pub fn compile(
         call_conv,
         custom_block_effects,
         external_env,
+        ListManager::new(lists, lists_ty),
     );
 
     for block in script {
@@ -153,7 +158,7 @@ fn fetch_function_arguments(
     arg_types: &[VariableWrite],
     builder: &mut FunctionBuilder<'_>,
     args_ptr: cranelift::prelude::Value,
-) -> Vec<FunctionArg> {
+) -> Vec<VariableSlot> {
     let mut args_list = Vec::new();
     for i in 0..num_args {
         let o = (i * std::mem::size_of::<ScratchObject>()) as i32;
@@ -194,10 +199,7 @@ fn fetch_function_arguments(
             }
         };
 
-        args_list.push(FunctionArg {
-            val,
-            skip_nan: datatype.skip_nan,
-        });
+        args_list.push(VariableSlot::new(val, datatype.skip));
     }
     args_list
 }
@@ -267,23 +269,6 @@ pub fn get_isa() -> Arc<dyn TargetIsa> {
     // }
 }
 
-fn create_function(isa: &dyn TargetIsa) -> (Function, CallConv) {
-    let call_conv = CallConv::triple_default(isa.triple());
-    let mut sig = Signature::new(call_conv);
-    sig.params.push(AbiParam::new(I64)); // Jump ID
-    sig.params.push(AbiParam::new(I64)); // Repeat Stack
-    sig.params.push(AbiParam::new(I64)); // Args pointer
-    sig.params.push(AbiParam::new(I64)); // SpawnableScripts
-    sig.params.push(AbiParam::new(I64)); // RunState
-    sig.params.push(AbiParam::new(I8)); // Is Screen Refresh?
-    sig.params.push(AbiParam::new(I64)); // Child Thread (*mut Option<Box<ScratchThread>>)
-    sig.returns.push(AbiParam::new(I64));
-    (
-        Function::with_name_signature(UserFuncName::default(), sig),
-        call_conv,
-    )
-}
-
 pub fn prepare_buffer(code: &CompiledCode, buffer: &memmap2::MmapMut, func_map: &FuncMap) {
     let start_ptr = buffer.as_ptr();
     let end_ptr = unsafe { start_ptr.add(buffer.len()) };
@@ -309,7 +294,8 @@ pub fn prepare_buffer(code: &CompiledCode, buffer: &memmap2::MmapMut, func_map: 
         );
         let at = unsafe { start_ptr.add(offset) };
 
-        // Safety: THIS SHIT IS COMPLETELY UNSAFE, you're on your own lol
+        // Safety: `at` points into the mmap'd code buffer and `offset` was
+        // bounds-checked above.
         match reloc.kind {
             // A lot of this is lifted straight from Cranelift's own JIT backend
             Reloc::X86CallPCRel4 | Reloc::X86PCRel4 => {

@@ -137,6 +137,7 @@ impl App {
         let mut vm = builder.clone().build();
         let renderer = Renderer::new_offscreen(
             target.size(),
+            WindowSize::new(config.project_resolution[0], config.project_resolution[1]),
             &wgpu.device,
             &wgpu.queue,
             &vm.sprite_load_info,
@@ -198,6 +199,9 @@ impl App {
             let deadline = now + budget.saturating_sub(Duration::from_millis(1));
             loop {
                 self.vm.update(&mut self.renderer.state);
+                if rash_vm::config::profile_frame() {
+                    println!("{}", self.renderer.state.profiler.get_report());
+                }
                 ticks += 1;
                 if Instant::now() >= deadline {
                     break;
@@ -206,11 +210,17 @@ impl App {
             self.next_project_frame = Instant::now();
         } else if self.config.fps_cap == 0 {
             self.vm.update(&mut self.renderer.state);
+            if rash_vm::config::profile_frame() {
+                println!("{}", self.renderer.state.profiler.get_report());
+            }
             ticks = 1;
         } else {
             let dt = Duration::from_secs_f64(1.0 / self.config.fps_cap as f64);
             while now >= self.next_project_frame {
                 self.vm.update(&mut self.renderer.state);
+                if rash_vm::config::profile_frame() {
+                    println!("{}", self.renderer.state.profiler.get_report());
+                }
                 self.next_project_frame += dt;
                 ticks += 1;
 
@@ -273,5 +283,5 @@ fn run_demo() {
     let mut vm = builder.build();
     let mut state = RunState::default();
     while !vm.update(&mut state) {}
-    rash_vm::print_memory(&vm.memory);
+    rash_vm::print_memory(&vm);
 }

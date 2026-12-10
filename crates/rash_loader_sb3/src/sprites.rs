@@ -1,14 +1,14 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Seek},
 };
 
 use rash_core::{CostumeStore, RawCostumeData, SpriteId};
 use rash_loader_sb3_json::{JsonBlock, Target};
 use rash_vm::{
-    Ptr, ScratchBlock, SpriteBuilder,
+    ListId, Ptr, ScratchBlock, SpriteBuilder,
     error::{ErrorConvert, RashError, Trace},
-    runtime::Script,
+    runtime::{Script, ScriptKind},
 };
 use zip::ZipArchive;
 
@@ -61,6 +61,7 @@ fn get_costume_bytes<R: Read + Seek>(
 pub fn load_blocks(
     sprite_json: &Target,
     variable_map: &mut HashMap<String, Ptr>,
+    list_map: &mut HashMap<String, ListId>,
     custom_block_num: &mut usize,
     sprite: &mut SpriteBuilder,
 ) -> Result<(), Sb3Error> {
@@ -69,9 +70,12 @@ pub fn load_blocks(
     let mut ctx = CompileContext {
         sprite_json: sprite_json.clone(),
         variable_map,
+        list_map,
         custom_block_defs: HashMap::new(),
         custom_block_num,
         current_custom_block: None,
+        custom_block_defined: HashSet::new(),
+        custom_block_used: HashMap::new(),
     };
 
     for (_, hat_block) in sprite_json.get_hat_blocks() {
@@ -92,6 +96,7 @@ pub fn load_blocks(
                 break;
             };
             let custom_block = ctx.get_custom_block(details).trace(FN_N)?;
+            ctx.custom_block_defined.insert(custom_block.id);
 
             let proccode = details
                 .mutation
@@ -143,6 +148,20 @@ pub fn load_blocks(
                 println!("Unknown hat block opcode: {}", hat_block.opcode);
             }
         }
+    }
+
+    for (id, num_args) in ctx
+        .custom_block_used
+        .extract_if(|n, _| !ctx.custom_block_defined.contains(n))
+    {
+        sprite.add_script(Script {
+            blocks: vec![],
+            kind: ScriptKind::CustomBlock {
+                id,
+                num_args,
+                is_screen_refresh: false,
+            },
+        });
     }
 
     Ok(())

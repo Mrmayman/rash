@@ -5,9 +5,9 @@ use cranelift::{
 
 use crate::{
     callbacks,
-    compiler::{Compiler, VarTypeChecked},
+    compiler::Compiler,
     data_types::ScratchObject,
-    effects::Effects,
+    effects::{Effects, VarTypeChecked},
     input_primitives::Input,
     runtime::CustomBlockId,
 };
@@ -21,6 +21,7 @@ impl Compiler<'_> {
         is_screen_refresh: bool,
     ) {
         let mut effects = (self.custom_block_effects)(custom_block_id);
+        let callee_can_yield = effects.yields || effects.is_unknown;
         effects.set_direct(true);
         effects
             .writes
@@ -34,7 +35,12 @@ impl Compiler<'_> {
             .map(|n| {
                 (
                     n.get_object(self, builder),
-                    n.expected_type(|n| self.vars.get_type(n), |n| self.get_local_type(n)),
+                    n.expected_type(
+                        &|n| self.vars.get_type(n),
+                        &|n| self.get_local_type(n),
+                        &|n| self.lists.get_type(n),
+                        &|i| self.args_list[i].into(),
+                    ),
                 )
             })
             .collect();
@@ -58,7 +64,7 @@ impl Compiler<'_> {
         }
         let slot_ptr = builder.ins().stack_addr(I64, stack_slot, 0);
 
-        if is_screen_refresh && self.is_inherently_pausable {
+        if is_screen_refresh && self.is_inherently_pausable && callee_can_yield {
             let inst = self.call_function(
                 builder,
                 callbacks::custom_block::CALL_SCREEN_REFRESH,
@@ -97,13 +103,14 @@ impl Compiler<'_> {
             self.call_function(
                 builder,
                 callbacks::custom_block::CALL_NO_SCREEN_REFRESH,
-                &[I64, I64, I64, I64],
+                &[I64, I64, I64, I64, I64],
                 &[],
                 &[
                     slot_ptr,
                     custom_block_id,
                     self.jit_args.script_ptr,
                     self.jit_args.runstate_ptr,
+                    self.jit_args.sprite_data,
                 ],
             );
         }

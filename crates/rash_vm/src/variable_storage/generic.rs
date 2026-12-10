@@ -10,9 +10,8 @@ use cranelift::{
 
 use crate::{
     Ptr, ScratchObject,
-    compiler::VarTypeChecked,
     constant_set::ConstantMap,
-    effects::{Effects, VariableWrite},
+    effects::{Effects, VarTypeChecked, VariableWrite},
     input_primitives::{CompObj, CompStr, ScratchValue},
     variable_storage::{VarStore, VariableSlot},
 };
@@ -57,7 +56,8 @@ impl VarStore for GenericVarStore {
             VarTypeChecked::Number => ScratchValue::Num(load_val(F64, 8)),
             VarTypeChecked::Bool => {
                 let raw = load_val(I64, 8);
-                let val = builder.ins().band_imm_u(raw, 0xff); // Fixes a UB issue (garbage data)
+                let ff = constants.get_int(0xff, builder);
+                let val = builder.ins().band(raw, ff); // Fixes a UB issue (garbage data)
                 ScratchValue::Bool(val)
             }
             VarTypeChecked::String => {
@@ -69,10 +69,7 @@ impl VarStore for GenericVarStore {
                 load_val(I64, 16),
             ])),
         };
-        VariableSlot {
-            val,
-            skip_nan: variable.skip_nan,
-        }
+        VariableSlot::new(val, variable.skip)
     }
 
     fn store(
@@ -145,7 +142,16 @@ impl VarStore for GenericVarStore {
         _: &mut FunctionBuilder,
         _: &mut ConstantMap,
         _: &[ScratchObject],
-        _: &Effects,
+        effects: &Effects,
     ) {
+        if effects.is_unknown {
+            self.variable_types.clear();
+        } else {
+            for (ptr, write) in &effects.writes {
+                if self.variable_types.get(ptr).is_some_and(|n| n != write) {
+                    self.variable_types.remove(ptr);
+                }
+            }
+        }
     }
 }

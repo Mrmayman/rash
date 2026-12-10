@@ -1,14 +1,16 @@
 use std::{
-    cmp::Ordering,
     collections::{HashMap, HashSet},
+    mem::offset_of,
 };
 
 use bimap::BiHashMap;
 use cranelift::{
     codegen::{
         ir::{
-            AbiParam, ExtFuncData, ExternalName, FuncRef, SigRef, StackSlot, Type,
+            AbiParam, ExtFuncData, ExternalName, FuncRef, MemFlagsData, SigRef, StackSlot, Type,
             UserExternalName, UserExternalNameRef,
+            condcodes::IntCC,
+            types::{F32, I8, I32},
         },
         isa::CallConv,
     },
@@ -20,582 +22,41 @@ use cranelift::{
 use ecow::EcoString;
 
 use crate::{
+    blocks::InlineJumpTarget,
     callbacks::{
         self,
-        external::{looks, motion, sensing},
+        external::{motion, sensing},
     },
+    compiler::lists::ListManager,
     constant_set::ConstantMap,
-    data_types::{ID_BOOL, ID_NUMBER, ID_STRING, ScratchObject},
-    effects::{Effects, VariableWrite, analyze},
-    input_primitives::{CompObj, CompStr, Input, Ptr, RtStr, ScratchValue},
+    data_types::ScratchObject,
+    effects::{Effects, SkipFlags, VariableWrite, analyze},
+    input_primitives::{CompObj, CompStr, Ptr, RtStr, ScratchValue},
     jit_func::JitArgs,
     runtime::CustomBlockId,
-    variable_storage::{GenericVarStore, SsaVarStore, VarStore},
+    variable_storage::{GenericVarStore, SsaVarStore, VarStore, VariableSlot},
 };
-use rash_core::SpriteId;
+use rash_core::{MouseState, RunState, ShaderState, SpriteData, SpriteId};
 
+mod block;
+pub mod lists;
+pub use block::{ScratchBlock, WillRefresh};
 mod display;
 
-#[derive(Debug, PartialEq, Clone)]
-pub enum ScratchBlock {
-    /// Sets a variable to a value.
-    VarSet(Ptr, Input),
-    /// Sets a variable to variable + input.
-    ///
-    /// Basically like the `x += a` operation.
-    VarChange(Ptr, Input),
-    /// Reads a value from a value and returns it.
-    /// Meant to be used as the input to other blocks.
-    VarRead(Ptr),
-
-    OpAdd(Input, Input),
-    OpSub(Input, Input),
-    OpMul(Input, Input),
-    OpDiv(Input, Input),
-
-    OpRound(Input),
-    OpStrJoin(Input, Input),
-    OpMod(Input, Input),
-    OpCmp(Input, Input, Ordering),
-    OpRandom(Input, Input),
-
-    OpAnd(Input, Input),
-    OpNot(Input),
-    OpOr(Input, Input),
-
-    OpFloor(Input),
-    OpCeil(Input),
-    OpAbs(Input),
-    OpSqrt(Input),
-    OpSin(Input),
-    OpCos(Input),
-    OpTan(Input),
-    OpAsin(Input),
-    OpAcos(Input),
-    OpAtan(Input),
-    OpLn(Input),
-    OpLog(Input),
-    OpExp(Input),
-    OpExp10(Input),
-
-    OpStrLen(Input),
-    OpStrLetterOf(Input, Input),
-    OpStrContains(Input, Input),
-
-    ControlIf(Input, Vec<ScratchBlock>),
-    ControlIfElse(Input, Vec<ScratchBlock>, Vec<ScratchBlock>),
-    /// A repeat loop that *supports* screen refresh
-    /// (pausing/resuming of code).
-    ///
-    /// This loop doesn't provide screen refresh by default
-    /// but you can insert [`ScratchBlock::ScreenRefresh`]
-    /// inside it.
-    ControlRepeat(Input, Vec<ScratchBlock>),
-    /// Repeats until a condition is true.
-    ControlRepeatUntil(Input, Vec<ScratchBlock>),
-    ControlForever(Vec<ScratchBlock>),
-    ControlStopThisScript,
-
-    FunctionCallNoScreenRefresh(CustomBlockId, Vec<Input>),
-    FunctionCallScreenRefresh(CustomBlockId, Vec<Input>),
-    FunctionGetArg(usize),
-    #[doc = include_str!("../../../../docs/LOCALS_WITH.md")]
-    LocalsWith(Vec<Input>, Vec<ScratchBlock>),
-    /// Gets the nth local from the most recently entered [`ScratchBlock::LocalsWith`].
-    ///
-    /// ```txt
-    /// with [a, b, c] {
-    ///     with [d, e] {
-    ///         LocalsGet(1) // returns e, not b
-    ///     }
-    /// }
-    /// ```
-    LocalsGet(usize),
-    /// A block to trigger a screen refresh.
-    ///
-    /// Similar to coroutines in other languages,
-    /// screen refresh allows a script to pause and
-    /// resume.
-    ///
-    /// Note: don't insert this explicitly in a repeat
-    /// loop as screen refreshes are auto-inserted in
-    /// loops matching Scratch behaviour.
-    ScreenRefresh,
-
-    MotionGoToXY(Input, Input),
-    MotionChangeX(Input),
-    MotionChangeY(Input),
-    MotionSetX(Input),
-    MotionSetY(Input),
-    MotionGetX,
-    MotionGetY,
-
-    LooksSetShown(bool),
-    SensingDaysSince2000,
-    SensingMouseDown,
-
-    LogPrint(Input),
-}
-
-#[derive(PartialEq, Eq, Debug, Default, Clone, Copy)]
-pub enum VarTypeChecked {
-    Number,
-    Bool,
-    String,
-    #[default]
-    Object,
-}
-
-impl VarTypeChecked {
-    pub fn get_id(self) -> Option<i64> {
-        match self {
-            Self::Number => Some(ID_NUMBER),
-            Self::Bool => Some(ID_BOOL),
-            Self::String => Some(ID_STRING),
-            Self::Object => None,
-        }
-    }
-}
-
-impl From<VarType> for VarTypeChecked {
-    fn from(value: VarType) -> Self {
-        match value {
-            VarType::Number => Self::Number,
-            VarType::Bool => Self::Bool,
-            VarType::String => Self::String,
-        }
-    }
-}
-
-impl From<Option<VarType>> for VarTypeChecked {
-    fn from(value: Option<VarType>) -> Self {
-        match value {
-            Some(n) => n.into(),
-            None => Self::Object,
-        }
-    }
-}
-
-impl From<VarTypeChecked> for Option<VarType> {
-    fn from(val: VarTypeChecked) -> Self {
-        Some(match val {
-            VarTypeChecked::Number => VarType::Number,
-            VarTypeChecked::Bool => VarType::Bool,
-            VarTypeChecked::String => VarType::String,
-            VarTypeChecked::Object => return None,
-        })
-    }
-}
-
-impl ScratchBlock {
-    #[must_use]
-    pub fn return_type(
-        &self,
-        mut vartype: impl FnMut(Ptr) -> VariableWrite,
-        localtype: impl Fn(usize) -> VariableWrite,
-    ) -> Option<VariableWrite> {
-        match self {
-            ScratchBlock::VarRead(ptr) => Some(vartype(*ptr)),
-            ScratchBlock::LocalsGet(n) => Some(localtype(*n)),
-            ScratchBlock::OpRandom(_, _)
-            | ScratchBlock::OpSqrt(_)
-            | ScratchBlock::OpMod(_, _)
-            | ScratchBlock::OpLn(_)
-            | ScratchBlock::OpLog(_)
-            | ScratchBlock::OpAsin(_)
-            | ScratchBlock::OpAcos(_)
-            | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::normal(VarTypeChecked::Number)),
-            ScratchBlock::FunctionGetArg(_) => Some(VariableWrite::normal(VarTypeChecked::Object)),
-
-            ScratchBlock::OpAdd(_, _)
-            | ScratchBlock::OpSub(_, _)
-            | ScratchBlock::OpMul(_, _)
-            | ScratchBlock::OpFloor(_)
-            | ScratchBlock::OpCeil(_)
-            | ScratchBlock::OpRound(_)
-            | ScratchBlock::OpAbs(_)
-            | ScratchBlock::OpSin(_)
-            | ScratchBlock::OpCos(_)
-            | ScratchBlock::OpTan(_)
-            | ScratchBlock::MotionGetX
-            | ScratchBlock::MotionGetY
-            | ScratchBlock::SensingDaysSince2000
-            | ScratchBlock::OpExp(_)
-            | ScratchBlock::OpExp10(_)
-            | ScratchBlock::OpAtan(_)
-            | ScratchBlock::OpStrLen(_) => Some(VariableWrite::skip_nan(VarTypeChecked::Number)),
-            ScratchBlock::OpStrLetterOf(_, _) | ScratchBlock::OpStrJoin(_, _) => {
-                Some(VariableWrite::normal(VarTypeChecked::String))
-            }
-            ScratchBlock::OpAnd(_, _)
-            | ScratchBlock::OpNot(_)
-            | ScratchBlock::OpOr(_, _)
-            | ScratchBlock::OpStrContains(_, _)
-            | ScratchBlock::SensingMouseDown
-            | ScratchBlock::OpCmp(_, _, _) => Some(VariableWrite::normal(VarTypeChecked::Bool)),
-            ScratchBlock::VarSet(_, _)
-            | ScratchBlock::VarChange(_, _)
-            | ScratchBlock::ControlIf(_, _)
-            | ScratchBlock::ControlIfElse(_, _, _)
-            | ScratchBlock::ControlRepeat(_, _)
-            | ScratchBlock::ControlForever(_)
-            | ScratchBlock::ScreenRefresh
-            | ScratchBlock::ControlStopThisScript
-            | ScratchBlock::FunctionCallNoScreenRefresh(_, _)
-            | ScratchBlock::FunctionCallScreenRefresh(_, _)
-            | ScratchBlock::MotionGoToXY(_, _)
-            | ScratchBlock::MotionChangeX(_)
-            | ScratchBlock::MotionChangeY(_)
-            | ScratchBlock::MotionSetX(_)
-            | ScratchBlock::MotionSetY(_)
-            | ScratchBlock::ControlRepeatUntil(_, _)
-            | ScratchBlock::LooksSetShown(_)
-            | ScratchBlock::LocalsWith(_, _)
-            | ScratchBlock::LogPrint(_) => None,
-        }
-    }
-
-    #[must_use]
-    pub fn could_trigger_refresh(&self) -> bool {
-        match self {
-            ScratchBlock::VarSet(_, _)
-            | ScratchBlock::VarChange(_, _)
-            | ScratchBlock::VarRead(_)
-            | ScratchBlock::OpAdd(_, _)
-            | ScratchBlock::OpSub(_, _)
-            | ScratchBlock::OpMul(_, _)
-            | ScratchBlock::OpDiv(_, _)
-            | ScratchBlock::OpRound(_)
-            | ScratchBlock::OpStrJoin(_, _)
-            | ScratchBlock::OpMod(_, _)
-            | ScratchBlock::OpStrLen(_)
-            | ScratchBlock::OpAnd(_, _)
-            | ScratchBlock::OpNot(_)
-            | ScratchBlock::OpOr(_, _)
-            | ScratchBlock::OpFloor(_)
-            | ScratchBlock::OpCeil(_)
-            | ScratchBlock::OpAbs(_)
-            | ScratchBlock::OpSqrt(_)
-            | ScratchBlock::OpSin(_)
-            | ScratchBlock::OpCos(_)
-            | ScratchBlock::OpTan(_)
-            | ScratchBlock::OpLn(_)
-            | ScratchBlock::OpLog(_)
-            | ScratchBlock::OpExp(_)
-            | ScratchBlock::OpExp10(_)
-            | ScratchBlock::OpAsin(_)
-            | ScratchBlock::OpAcos(_)
-            | ScratchBlock::OpAtan(_)
-            | ScratchBlock::OpCmp(_, _, _)
-            | ScratchBlock::OpRandom(_, _)
-            | ScratchBlock::OpStrLetterOf(_, _)
-            | ScratchBlock::OpStrContains(_, _)
-            | ScratchBlock::ControlStopThisScript
-            | ScratchBlock::FunctionGetArg(_)
-            | ScratchBlock::SensingDaysSince2000
-            | ScratchBlock::FunctionCallNoScreenRefresh(_, _)
-            | ScratchBlock::LocalsGet(_)
-            | ScratchBlock::SensingMouseDown
-            | ScratchBlock::MotionGetX
-            | ScratchBlock::MotionGetY => false,
-
-            ScratchBlock::ControlIf(_, blocks)
-            | ScratchBlock::ControlRepeatUntil(_, blocks)
-            | ScratchBlock::ControlForever(blocks)
-            | ScratchBlock::LocalsWith(_, blocks)
-            | ScratchBlock::ControlRepeat(_, blocks) => {
-                blocks.iter().any(ScratchBlock::could_trigger_refresh)
-            }
-            ScratchBlock::ControlIfElse(_, blocks_then, blocks_else) => {
-                blocks_then.iter().any(ScratchBlock::could_trigger_refresh)
-                    || blocks_else.iter().any(ScratchBlock::could_trigger_refresh)
-            }
-            ScratchBlock::LooksSetShown(b) => *b, // Triggers refresh on show, not hide
-
-            // TODO: This actually depends on the function itself
-            // Remove from here eventually
-            ScratchBlock::FunctionCallScreenRefresh(_, _) => true,
-
-            ScratchBlock::ScreenRefresh
-            | ScratchBlock::LogPrint(_)
-            | ScratchBlock::MotionGoToXY(_, _)
-            | ScratchBlock::MotionChangeX(_)
-            | ScratchBlock::MotionChangeY(_)
-            | ScratchBlock::MotionSetX(_)
-            | ScratchBlock::MotionSetY(_) => true,
-        }
-    }
-
-    pub fn walk(&self, on_block: &mut impl FnMut(&ScratchBlock), walk_inputs: bool) {
-        on_block(self);
-        match self {
-            ScratchBlock::ControlIf(i, blocks)
-            | ScratchBlock::ControlRepeat(i, blocks)
-            | ScratchBlock::ControlRepeatUntil(i, blocks) => {
-                if let Input::Block(b) = i
-                    && walk_inputs
-                {
-                    b.walk(on_block, walk_inputs);
-                }
-                for block in blocks {
-                    block.walk(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::LocalsWith(inputs, blocks) => {
-                for i in inputs {
-                    if let Input::Block(b) = i
-                        && walk_inputs
-                    {
-                        b.walk(on_block, walk_inputs);
-                    }
-                }
-                for block in blocks {
-                    block.walk(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::ControlForever(blocks) => {
-                for block in blocks {
-                    block.walk(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::ControlIfElse(i, blocks1, blocks2) => {
-                if let Input::Block(b) = i
-                    && walk_inputs
-                {
-                    b.walk(on_block, walk_inputs);
-                }
-                for block in blocks1 {
-                    block.walk(on_block, walk_inputs);
-                }
-                for block in blocks2 {
-                    block.walk(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::VarSet(_, i)
-            | ScratchBlock::VarChange(_, i)
-            | ScratchBlock::LogPrint(i)
-            | ScratchBlock::MotionChangeX(i)
-            | ScratchBlock::MotionChangeY(i)
-            | ScratchBlock::MotionSetX(i)
-            | ScratchBlock::MotionSetY(i)
-            | ScratchBlock::OpRound(i)
-            | ScratchBlock::OpAbs(i)
-            | ScratchBlock::OpSqrt(i)
-            | ScratchBlock::OpSin(i)
-            | ScratchBlock::OpCos(i)
-            | ScratchBlock::OpTan(i)
-            | ScratchBlock::OpStrLen(i)
-            | ScratchBlock::OpFloor(i)
-            | ScratchBlock::OpCeil(i)
-            | ScratchBlock::OpLn(i)
-            | ScratchBlock::OpLog(i)
-            | ScratchBlock::OpExp(i)
-            | ScratchBlock::OpExp10(i)
-            | ScratchBlock::OpAsin(i)
-            | ScratchBlock::OpAcos(i)
-            | ScratchBlock::OpAtan(i)
-            | ScratchBlock::OpNot(i) => {
-                if let Input::Block(b) = i
-                    && walk_inputs
-                {
-                    b.walk(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::MotionGoToXY(a, b)
-            | ScratchBlock::OpAdd(a, b)
-            | ScratchBlock::OpSub(a, b)
-            | ScratchBlock::OpMul(a, b)
-            | ScratchBlock::OpDiv(a, b)
-            | ScratchBlock::OpStrJoin(a, b)
-            | ScratchBlock::OpMod(a, b)
-            | ScratchBlock::OpAnd(a, b)
-            | ScratchBlock::OpOr(a, b)
-            | ScratchBlock::OpCmp(a, b, _)
-            | ScratchBlock::OpRandom(a, b)
-            | ScratchBlock::OpStrLetterOf(a, b)
-            | ScratchBlock::OpStrContains(a, b) => {
-                if walk_inputs {
-                    if let Input::Block(b) = a {
-                        b.walk(on_block, walk_inputs);
-                    }
-                    if let Input::Block(b) = b {
-                        b.walk(on_block, walk_inputs);
-                    }
-                }
-            }
-
-            ScratchBlock::FunctionCallNoScreenRefresh(_, l)
-            | ScratchBlock::FunctionCallScreenRefresh(_, l) => {
-                if walk_inputs {
-                    for i in l {
-                        if let Input::Block(b) = i {
-                            b.walk(on_block, walk_inputs);
-                        }
-                    }
-                }
-            }
-
-            ScratchBlock::ControlStopThisScript
-            | ScratchBlock::FunctionGetArg(_)
-            | ScratchBlock::ScreenRefresh
-            | ScratchBlock::MotionGetX
-            | ScratchBlock::MotionGetY
-            | ScratchBlock::LooksSetShown(_)
-            | ScratchBlock::SensingDaysSince2000
-            | ScratchBlock::LocalsGet(_)
-            | ScratchBlock::SensingMouseDown
-            | ScratchBlock::VarRead(_) => {}
-        }
-    }
-
-    pub fn walk_mut(&mut self, on_block: &mut impl FnMut(&mut ScratchBlock), walk_inputs: bool) {
-        match self {
-            ScratchBlock::ControlIf(i, blocks)
-            | ScratchBlock::ControlRepeat(i, blocks)
-            | ScratchBlock::ControlRepeatUntil(i, blocks) => {
-                if let Input::Block(b) = i
-                    && walk_inputs
-                {
-                    b.walk_mut(on_block, walk_inputs);
-                }
-                for block in blocks {
-                    block.walk_mut(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::ControlForever(blocks) => {
-                for block in blocks {
-                    block.walk_mut(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::ControlIfElse(i, blocks1, blocks2) => {
-                if let Input::Block(b) = i
-                    && walk_inputs
-                {
-                    b.walk_mut(on_block, walk_inputs);
-                }
-                for block in blocks1 {
-                    block.walk_mut(on_block, walk_inputs);
-                }
-                for block in blocks2 {
-                    block.walk_mut(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::LocalsWith(inputs, blocks) => {
-                for i in inputs {
-                    if let Input::Block(b) = i
-                        && walk_inputs
-                    {
-                        b.walk_mut(on_block, walk_inputs);
-                    }
-                }
-                for block in blocks {
-                    block.walk_mut(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::VarSet(_, i)
-            | ScratchBlock::VarChange(_, i)
-            | ScratchBlock::LogPrint(i)
-            | ScratchBlock::MotionChangeX(i)
-            | ScratchBlock::MotionChangeY(i)
-            | ScratchBlock::MotionSetX(i)
-            | ScratchBlock::MotionSetY(i)
-            | ScratchBlock::OpRound(i)
-            | ScratchBlock::OpAbs(i)
-            | ScratchBlock::OpSqrt(i)
-            | ScratchBlock::OpSin(i)
-            | ScratchBlock::OpCos(i)
-            | ScratchBlock::OpTan(i)
-            | ScratchBlock::OpStrLen(i)
-            | ScratchBlock::OpFloor(i)
-            | ScratchBlock::OpCeil(i)
-            | ScratchBlock::OpLn(i)
-            | ScratchBlock::OpLog(i)
-            | ScratchBlock::OpExp(i)
-            | ScratchBlock::OpExp10(i)
-            | ScratchBlock::OpAsin(i)
-            | ScratchBlock::OpAcos(i)
-            | ScratchBlock::OpAtan(i)
-            | ScratchBlock::OpNot(i) => {
-                if let Input::Block(b) = i
-                    && walk_inputs
-                {
-                    b.walk_mut(on_block, walk_inputs);
-                }
-            }
-            ScratchBlock::MotionGoToXY(a, b)
-            | ScratchBlock::OpAdd(a, b)
-            | ScratchBlock::OpSub(a, b)
-            | ScratchBlock::OpMul(a, b)
-            | ScratchBlock::OpDiv(a, b)
-            | ScratchBlock::OpStrJoin(a, b)
-            | ScratchBlock::OpMod(a, b)
-            | ScratchBlock::OpAnd(a, b)
-            | ScratchBlock::OpOr(a, b)
-            | ScratchBlock::OpCmp(a, b, _)
-            | ScratchBlock::OpRandom(a, b)
-            | ScratchBlock::OpStrLetterOf(a, b)
-            | ScratchBlock::OpStrContains(a, b) => {
-                if walk_inputs {
-                    if let Input::Block(b) = a {
-                        b.walk_mut(on_block, walk_inputs);
-                    }
-                    if let Input::Block(b) = b {
-                        b.walk_mut(on_block, walk_inputs);
-                    }
-                }
-            }
-
-            ScratchBlock::FunctionCallNoScreenRefresh(_, l)
-            | ScratchBlock::FunctionCallScreenRefresh(_, l) => {
-                if walk_inputs {
-                    for i in l {
-                        if let Input::Block(b) = i {
-                            b.walk_mut(on_block, walk_inputs);
-                        }
-                    }
-                }
-            }
-
-            ScratchBlock::ControlStopThisScript
-            | ScratchBlock::FunctionGetArg(_)
-            | ScratchBlock::ScreenRefresh
-            | ScratchBlock::MotionGetX
-            | ScratchBlock::MotionGetY
-            | ScratchBlock::LooksSetShown(_)
-            | ScratchBlock::SensingDaysSince2000
-            | ScratchBlock::LocalsGet(_)
-            | ScratchBlock::SensingMouseDown
-            | ScratchBlock::VarRead(_) => {}
-        }
-        on_block(self);
-    }
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum VarType {
-    Number,
-    Bool,
-    String,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct FunctionArg {
-    pub val: ScratchValue,
-    pub skip_nan: bool,
-}
-
 pub struct Compiler<'compiler> {
-    pub args_list: Vec<FunctionArg>,
+    pub args_list: Vec<VariableSlot>,
     pub break_counter: usize,
     pub break_points: Vec<Block>,
     pub memory: &'compiler [ScratchObject],
     pub effects: Effects,
     pub call_conv: CallConv,
     pub static_strings: Vec<EcoString>,
+    pub lists: ListManager<'compiler>,
 
     /// See [`Compiler::vars_to_avoid_clobbering`] for more info.
     pub clobber_stack: HashSet<Ptr>,
-    pub locals_stack: Vec<Vec<(ScratchValue, bool)>>,
+    pub locals_stack: Vec<Vec<(ScratchValue, SkipFlags)>>,
+    pub inline_jump_stack: Vec<InlineJumpTarget>,
     /// Before:
     ///
     /// ```txt
@@ -622,30 +83,20 @@ pub struct Compiler<'compiler> {
     /// type related optimizations, just put in a `|_| Effects::unknown()` to ignore.
     pub custom_block_effects: &'compiler dyn Fn(CustomBlockId) -> Effects,
 
-    /// Temporary buffer to store some data.
-    /// Be careful, don't let multiple things write to this at the same time.
+    /// Don't let multiple things write to this at the same time.
     pub temp_slot4: (Value, StackSlot),
 
-    /// Storing how many loops inside we are right now
-    /// while compiling the current code.
-    /// This is a **compile time value**
-    ///
-    /// # Example
+    /// How many loops deep the code being compiled is (a **compile-time**
+    /// value). Used by [`ScratchBlock::ControlRepeat`] and
+    /// [`ScratchBlock::ControlRepeatUntil`].
     ///
     /// ```txt
-    /// # fn repeat(_: usize) {}
-    /// repeat(10) {
-    ///     repeat(15) {
-    ///         // repeat_stack: 2
-    ///         // since we are 2 loops inside
+    /// repeat(10) {        // repeat_stack: 1
+    ///     repeat(15) {    // repeat_stack: 2
     ///         your code
     ///     }
-    ///     // repeat_stack: 1
-    ///     // since we are 1 loop inside
     /// }
     /// ```
-    ///
-    /// This is used with [`ScratchBlock::ControlRepeat`] and [`ScratchBlock::ControlRepeatUntil`]
     pub repeat_stack: usize,
 
     pub sprite_id: SpriteId,
@@ -659,7 +110,7 @@ impl<'a> Compiler<'a> {
         code: &[ScratchBlock],
         memory: &'a [ScratchObject],
         jit_args: JitArgs,
-        args_list: Vec<FunctionArg>,
+        args_list: Vec<VariableSlot>,
         sprite_id: SpriteId,
         is_inherently_pausable: bool,
         temp_slot4: (Value, StackSlot),
@@ -667,6 +118,7 @@ impl<'a> Compiler<'a> {
         call_conv: CallConv,
         custom_block_effects: &'a dyn Fn(CustomBlockId) -> Effects,
         types_from_callsite: &'a dyn Fn(Ptr) -> VariableWrite,
+        lists: ListManager<'a>,
     ) -> Self {
         let mut constants = ConstantMap::new();
 
@@ -681,6 +133,8 @@ impl<'a> Compiler<'a> {
             &custom_block_effects,
             types_from_callsite,
             &mut |_, _| {},
+            &|n| args_list[n].into(),
+            &|l| lists.get_type(l),
         );
 
         let vars: Box<dyn VarStore> = if effects.is_unknown {
@@ -709,12 +163,14 @@ impl<'a> Compiler<'a> {
             static_strings: Vec::new(),
             clobber_stack: HashSet::new(),
             locals_stack: Vec::new(),
+            inline_jump_stack: Vec::new(),
             move_optimize: Ptr(usize::MAX),
             memory,
             args_list,
             sprite_id,
             is_inherently_pausable,
             custom_block_effects,
+            lists,
         }
     }
 
@@ -765,6 +221,9 @@ impl<'a> Compiler<'a> {
             }
             ScratchBlock::ControlRepeatUntil(input, blocks) => {
                 self.control_repeat_until(builder, input, blocks);
+            }
+            ScratchBlock::ControlWaitUntil(input) => {
+                self.control_repeat_until(builder, input, &[ScratchBlock::ScreenRefresh]);
             }
             ScratchBlock::LocalsWith(locals, blocks) => {
                 self.control_locals_with(builder, locals, blocks);
@@ -968,44 +427,78 @@ impl<'a> Compiler<'a> {
                 );
             }
             ScratchBlock::MotionGetX => {
-                let id = self.constants.get_int(self.sprite_id.0, builder);
-
-                let inst = self.call_function(
-                    builder,
-                    motion::C_GET_X,
-                    &[I64, I64],
-                    &[F64],
-                    &[self.jit_args.runstate_ptr, id],
-                );
-
-                let val = builder.inst_results(inst)[0];
-                return Some(ScratchValue::Num(val));
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, x);
+                let x = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let x = builder.ins().fpromote(F64, x);
+                return Some(ScratchValue::Num(x));
             }
             ScratchBlock::MotionGetY => {
-                let id = self.constants.get_int(self.sprite_id.0, builder);
-
-                let inst = self.call_function(
-                    builder,
-                    motion::C_GET_Y,
-                    &[I64, I64],
-                    &[F64],
-                    &[self.jit_args.runstate_ptr, id],
-                );
-
-                let val = builder.inst_results(inst)[0];
-                return Some(ScratchValue::Num(val));
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, y);
+                let y = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let y = builder.ins().fpromote(F64, y);
+                return Some(ScratchValue::Num(y));
             }
-            ScratchBlock::LooksSetShown(shown) => {
+            ScratchBlock::MotionGetDirection => {
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, direction);
+                let direction = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                return Some(ScratchValue::Num(builder.ins().fpromote(F64, direction)));
+            }
+            ScratchBlock::MotionSetDirection(input) => {
+                let direction = input.get_number(self, builder);
+                let direction = builder.ins().fdemote(F32, direction);
+                let direction = self.wrap_direction(builder, direction);
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, direction);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), direction, ptr, offset as i32);
+            }
+            ScratchBlock::MotionTurnCw(input) | ScratchBlock::MotionTurnCcw(input) => {
+                let amount = input.get_number(self, builder);
+                let amount = builder.ins().fdemote(F32, amount);
+                let ptr = self.jit_args.sprite_data;
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, direction);
+                let current = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let direction = if matches!(block, ScratchBlock::MotionTurnCw(_)) {
+                    builder.ins().fadd(current, amount)
+                } else {
+                    builder.ins().fsub(current, amount)
+                };
+                let direction = self.wrap_direction(builder, direction);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), direction, ptr, offset as i32);
+            }
+            ScratchBlock::MotionMoveSteps(input) => {
+                let steps = input.get_number(self, builder);
                 let id = self.constants.get_int(self.sprite_id.0, builder);
-                let shown = self.constants.get_int(i64::from(*shown), builder);
-
                 self.call_function(
                     builder,
-                    looks::C_SET_SHOWN,
-                    &[I64, I64, I64],
+                    motion::C_MOVE_STEPS,
+                    &[I64, I64, F64],
                     &[],
-                    &[self.jit_args.runstate_ptr, id, shown],
+                    &[self.jit_args.runstate_ptr, id, steps],
                 );
+            }
+            ScratchBlock::LooksSetShown(shown) => {
+                let shown = builder.ins().iconst(I32, *shown as i64);
+                let ptr = self.jit_args.sprite_data;
+
+                let offset = offset_of!(SpriteData, graphics) + offset_of!(ShaderState, shown);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), shown, ptr, offset as i32);
             }
             ScratchBlock::SensingDaysSince2000 => {
                 let inst = self.call_function(builder, sensing::DAYS_SINCE_2000, &[], &[F64], &[]);
@@ -1013,18 +506,81 @@ impl<'a> Compiler<'a> {
                 return Some(ScratchValue::Num(val));
             }
             ScratchBlock::SensingMouseDown => {
-                let inst = self.call_function(
-                    builder,
-                    sensing::MOUSE_DOWN,
-                    &[I64],
-                    &[I64],
-                    &[self.jit_args.runstate_ptr],
-                );
-                let val = builder.inst_results(inst)[0];
-                return Some(ScratchValue::Bool(val));
+                let ptr = self.jit_args.runstate_ptr;
+                #[allow(deprecated)]
+                let offset = offset_of!(RunState, mouse) + offset_of!(MouseState, clicked);
+                let clicked = builder
+                    .ins()
+                    .load(I8, MemFlagsData::new(), ptr, offset as i32);
+                let clicked = builder.ins().uextend(I64, clicked);
+                return Some(ScratchValue::Bool(clicked));
+            }
+            ScratchBlock::ListClear(l) => {
+                self.list_clear(builder, *l);
+            }
+            ScratchBlock::ListPush(l, i) => {
+                self.list_push(builder, *l, i);
+            }
+            ScratchBlock::ListAsValue(l) => {
+                return Some(ScratchValue::String(self.list_as_value(builder, *l)));
+            }
+            ScratchBlock::ListContains(l, item) => {
+                let output = self.list_int_index_of(builder, *l, item);
+                let zero = self.constants.get_int(0, builder);
+                let icmp = builder.ins().icmp(IntCC::NotEqual, output, zero);
+                return Some(ScratchValue::Bool(builder.ins().uextend(I64, icmp)));
+            }
+            ScratchBlock::ListIndexOf(l, item) => {
+                let output = self.list_int_index_of(builder, *l, item);
+                return Some(ScratchValue::Num(builder.ins().fcvt_from_uint(F64, output)));
+            }
+            ScratchBlock::ListLength(l) => {
+                let (ptr, _) = self.lists.get(*l, builder, &mut self.constants);
+                let len = builder.ins().load(I32, MemFlagsData::new(), ptr, 8);
+                let len = builder.ins().fcvt_from_uint(F64, len);
+                return Some(ScratchValue::Num(len));
+            }
+            ScratchBlock::SensingMouseX => {
+                let ptr = self.jit_args.runstate_ptr;
+                #[allow(deprecated)]
+                let offset = offset_of!(RunState, mouse) + offset_of!(MouseState, x);
+                let x = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let x = builder.ins().fpromote(F64, x);
+                return Some(ScratchValue::Num(x));
+            }
+            ScratchBlock::SensingMouseY => {
+                let ptr = self.jit_args.runstate_ptr;
+                #[allow(deprecated)]
+                let offset = offset_of!(RunState, mouse) + offset_of!(MouseState, y);
+                let y = builder
+                    .ins()
+                    .load(F32, MemFlagsData::new(), ptr, offset as i32);
+                let y = builder.ins().fpromote(F64, y);
+                return Some(ScratchValue::Num(y));
+            }
+            ScratchBlock::ListRead(l, index) => {
+                return Some(self.list_read_generic(builder, *l, index));
+            }
+            ScratchBlock::MotionSetRotationStyle(style) => {
+                let style = builder.ins().iconst(I32, *style as i64);
+                let ptr = self.jit_args.sprite_data;
+                let offset =
+                    offset_of!(SpriteData, graphics) + offset_of!(ShaderState, rotation_style);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), style, ptr, offset as i32);
             }
         }
         None
+    }
+
+    pub fn temp_slot_read_str(&mut self, builder: &mut FunctionBuilder<'_>) -> CompStr {
+        CompStr([
+            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 0),
+            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 8),
+        ])
     }
 
     pub fn save_vars(&mut self, builder: &mut FunctionBuilder<'_>) {
@@ -1032,21 +588,14 @@ impl<'a> Compiler<'a> {
             .save(builder, &mut self.constants, self.memory, &self.effects);
     }
 
-    // Lifetime/ownership of the string:
+    // `s` is embedded into the machine code as a constant, which Rust
+    // doesn't track. Ownership is transferred to `self.static_strings`,
+    // tying its lifetime to the machine code's.
     //
-    // `s` is embedded into the machine code as a constant. The machine code
-    // references it, but Rust doesn't track that reference or its lifetime.
+    // Safe because `static_strings` outlives the machine code,
+    // never modifies the strings, and only drops them on de-init.
     //
-    // We keep `s` alive by transferring ownership to `self.static_strings`,
-    // effectively tying its lifetime to that of the machine code.
-    //
-    // This is safe because `static_strings`:
-    // - Outlives the machine code.
-    // - Never accesses or modifies the strings.
-    // - Only drops them when the machine code is de-initialized.
-    //
-    // The string returned by this function is a separate runtime clone,
-    // with its own independent lifetime.
+    // The returned string is a separate runtime clone with its own lifetime.
     pub fn clone_str(&mut self, builder: &mut FunctionBuilder<'_>, s: RtStr) -> CompStr {
         let [v1, v2] = s.make_constant(builder, &mut self.constants).0;
 
@@ -1060,20 +609,16 @@ impl<'a> Compiler<'a> {
             &[],
             &[v1, v2, self.temp_slot4.0],
         );
-
-        CompStr([
-            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 0),
-            builder.ins().stack_load(I64, I64, self.temp_slot4.1, 8),
-        ])
+        self.temp_slot_read_str(builder)
     }
 
     pub fn get_local_type(&self, n: usize) -> VariableWrite {
         self.locals_stack
             .last()
             .and_then(|locals| locals.get(n))
-            .map(|(v, skip_nan)| VariableWrite {
+            .map(|(v, skip)| VariableWrite {
                 ty: (*v).into(),
-                skip_nan: *skip_nan,
+                skip: *skip,
                 direct: true,
             })
             .unwrap_or_default()

@@ -4,6 +4,7 @@ use crate::{
     ScratchBlock,
     compiler::Compiler,
     data_types::ScratchObject,
+    effects::SkipFlags,
     input_primitives::{Input, Ptr, ScratchValue},
     variable_storage::VariableSlot,
 };
@@ -34,17 +35,10 @@ impl Compiler<'_> {
                             .store_bool(ptr, builder, *num, &mut self.constants);
                     }
                     ScratchObject::String(string) => {
-                        let num = obj.convert_to_number();
-                        if ScratchObject::Number(num).convert_to_string() == *string {
-                            // TODO: This is a very opinionated optimization
-                            // Fast for number-crunching but slow for string handling?
-                            self.vars.store_f64(ptr, builder, num, &mut self.constants);
-                        } else {
-                            let to_drop =
-                                self.vars
-                                    .store_string(ptr, builder, string, &mut self.constants);
-                            self.static_strings.push(to_drop);
-                        }
+                        let to_drop =
+                            self.vars
+                                .store_string(ptr, builder, string, &mut self.constants);
+                        self.static_strings.push(to_drop);
                     }
                 }
             }
@@ -58,6 +52,7 @@ impl Compiler<'_> {
                         {
                             count += 1;
                         }
+                        true
                     },
                     true,
                 );
@@ -78,12 +73,18 @@ impl Compiler<'_> {
                 }
                 self.vars.store(
                     ptr,
-                    VariableSlot {
+                    VariableSlot::new(
                         val,
-                        skip_nan: block
-                            .return_type(|n| self.vars.get_type(n), |n| self.get_local_type(n))
-                            .is_some_and(|n| n.skip_nan),
-                    },
+                        block
+                            .return_type(
+                                &mut |n| self.vars.get_type(n),
+                                &|n| self.get_local_type(n),
+                                &|n| self.lists.get_type(n),
+                                &|i| crate::effects::VariableWrite::from(self.args_list[i]),
+                            )
+                            .map(|n| n.skip)
+                            .unwrap_or(SkipFlags::empty()),
+                    ),
                     builder,
                     &mut self.constants,
                 );
@@ -102,10 +103,7 @@ impl Compiler<'_> {
 
         self.vars.store(
             ptr,
-            VariableSlot {
-                val: ScratchValue::Num(new_num),
-                skip_nan: true,
-            },
+            VariableSlot::new(ScratchValue::Num(new_num), SkipFlags::NAN),
             builder,
             &mut self.constants,
         );

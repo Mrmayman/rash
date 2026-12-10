@@ -14,6 +14,9 @@ Usage: cargo run -p rash_render --example minimal -- path/to/project.sb3
 Commands:
     --help: Prints this help screen";
 
+/// The project's coordinate space, in sprite position units.
+const PROJECT_RESOLUTION: WindowSize = WindowSize::new(480, 360);
+
 fn main() {
     let path = if let Some(arg) = std::env::args().nth(1) {
         if arg == "--help" {
@@ -86,6 +89,7 @@ impl App {
         let size = window.inner_size();
         let renderer = Renderer::new(
             WindowSize::new(size.width, size.height),
+            PROJECT_RESOLUTION,
             &surface,
             &adapter,
             &device,
@@ -141,7 +145,32 @@ impl App {
                 .renderer
                 .state
                 .on_left_click(matches!(state, winit::event::ElementState::Pressed)),
+            Event::WindowEvent {
+                event: WindowEvent::CursorMoved { position, .. },
+                window_id,
+            } if window_id == self.window.id() => {
+                let size = self.window.inner_size();
+                if size.width > 0 && size.height > 0 {
+                    let (x, y) = cursor_to_project(position, size);
+                    self.renderer.state.set_mouse_position(x, y);
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// Convert a cursor position (in physical window pixels) to the project's
+/// coordinate space: origin at the window center, right/up positive, with the
+/// vertical extent matching `PROJECT_RESOLUTION.height`.
+fn cursor_to_project(
+    position: winit::dpi::PhysicalPosition<f64>,
+    size: winit::dpi::PhysicalSize<u32>,
+) -> (f32, f32) {
+    let width = size.width as f32;
+    let height = size.height as f32;
+    let scale = PROJECT_RESOLUTION.height as f32 / height;
+    let x = (position.x as f32 - width / 2.0) * scale;
+    let y = (height / 2.0 - position.y as f32) * scale;
+    (x, y)
 }

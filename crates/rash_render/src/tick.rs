@@ -5,6 +5,10 @@ use crate::{RenderTarget, WindowSize};
 use super::Renderer;
 
 impl Renderer {
+    pub fn set_project_resolution(&mut self, project_resolution: WindowSize) {
+        self.project_resolution = project_resolution;
+    }
+
     pub fn resize(
         &mut self,
         new_size: WindowSize,
@@ -19,7 +23,8 @@ impl Renderer {
             config.height = new_size.height;
             surface.configure(device, config);
 
-            self.global_state.resolution = [new_size.width as f32, new_size.height as f32];
+            self.global_state.global_resolution =
+                self.project_resolution.global_resolution(new_size);
             self.update_global_state(queue);
         }
     }
@@ -47,7 +52,7 @@ impl Renderer {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -75,8 +80,8 @@ impl Renderer {
                 let costume = self.textures.get(costume_id.0 as usize).unwrap();
                 render_pass.set_bind_group(1, &costume.bind_group, &[]);
 
-                let i = i.0 as u32 * 6;
-                render_pass.draw(i..(i + 6), 0..1);
+                let i = i.0 as u32 * 4;
+                render_pass.draw(i..(i + 4), 0..1);
             }
         }
 
@@ -92,8 +97,9 @@ impl Renderer {
         queue: &wgpu::Queue,
     ) {
         let size = target.size();
-        if self.global_state.resolution != [size.width as f32, size.height as f32] {
-            self.global_state.resolution = [size.width as f32, size.height as f32];
+        let global_resolution = self.project_resolution.global_resolution(size);
+        if self.global_state.global_resolution != global_resolution {
+            self.global_state.global_resolution = global_resolution;
             self.update_global_state(queue);
         }
 

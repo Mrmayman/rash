@@ -2986,6 +2986,7 @@ name = "rash_vm"
 version = "0.1.0"
 dependencies = [
  "bimap",
+ "bitflags 2.13.2",
  "clear-cache",
  "colored",
  "cranelift",
