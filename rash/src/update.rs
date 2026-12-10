@@ -2,8 +2,6 @@ use rash_render::{Renderer, WindowSize};
 
 use crate::{App, RuntimeConfig};
 
-// I'm doing an elm-style architecture so this app doesn't delve into spaghetti code
-
 pub enum Message {
     OpenProject,
     RestartVm,

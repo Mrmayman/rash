@@ -376,7 +376,6 @@ impl Input {
     ) -> CompObj {
         match self {
             Input::Obj(scratch_object) => {
-                // Transmute to ints
                 let scratch_object = scratch_object.clone();
                 let is_str = scratch_object.is_heap_allocated();
 
@@ -460,9 +459,8 @@ impl Input {
                     let b = compiler.constants.get_int(*b as i64, builder);
                     ScratchValue::Bool(b)
                 }
-                ScratchObject::String(smol_str) => {
-                    let rtstr =
-                        unsafe { std::mem::transmute::<EcoString, RtStr>(smol_str.clone()) };
+                ScratchObject::String(s) => {
+                    let rtstr = unsafe { std::mem::transmute::<EcoString, RtStr>(s.clone()) };
 
                     compiler
                         .static_strings

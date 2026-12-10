@@ -75,10 +75,7 @@ fn analyze_loop_effects<T: TypeLattice>(
 
         let mut widened = false;
         for (ptr, write) in &final_effects.writes {
-            let prev = loop_vars
-                .get(&ptr)
-                .copied()
-                .unwrap_or_else(|| outer_v(*ptr));
+            let prev = loop_vars.get(ptr).copied().unwrap_or_else(|| outer_v(*ptr));
             let merged = prev.merge(*write);
             if merged != prev {
                 loop_vars.insert(*ptr, merged);

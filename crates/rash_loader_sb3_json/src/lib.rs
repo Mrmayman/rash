@@ -31,12 +31,8 @@ pub mod json_id {
     pub const LIST: i64 = 13;
 }
 
-/// # The main JSON structure of a Scratch project.
-///
-/// This is the structure of the `project.json` file
+/// The main JSON structure of a Scratch project: the `project.json` file
 /// located in the root of the `.sb3` file.
-///
-/// It contains the information and code of a project.
 #[derive(Deserialize, Debug)]
 pub struct JsonStruct {
     /// A list of targets (Scratch sprites).

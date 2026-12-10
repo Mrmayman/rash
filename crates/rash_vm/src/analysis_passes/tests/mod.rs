@@ -15,8 +15,8 @@ const A: CustomBlockId = CustomBlockId(0);
 const B: CustomBlockId = CustomBlockId(1);
 const C: CustomBlockId = CustomBlockId(2);
 
-// Btw big warning: if you're defining custom blocks, don't jump
-// straight from A to C (in definitions) with gap in the ID (B). Else it will panic.
+// Warning: custom block IDs must be contiguous; skipping one (defining A
+// and C but not B) panics.
 
 mod args;
 mod flag;

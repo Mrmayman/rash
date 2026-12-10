@@ -294,7 +294,8 @@ pub fn prepare_buffer(code: &CompiledCode, buffer: &memmap2::MmapMut, func_map: 
         );
         let at = unsafe { start_ptr.add(offset) };
 
-        // Safety: THIS SHIT IS COMPLETELY UNSAFE, you're on your own lol
+        // Safety: `at` points into the mmap'd code buffer and `offset` was
+        // bounds-checked above.
         match reloc.kind {
             // A lot of this is lifted straight from Cranelift's own JIT backend
             Reloc::X86CallPCRel4 | Reloc::X86PCRel4 => {

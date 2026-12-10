@@ -42,11 +42,11 @@ impl Compiler<'_> {
                 active
             });
 
-            if let Some(active) = active_clobbers {
-                if !active.writes.is_empty() {
-                    self.vars
-                        .reinit(builder, &mut self.constants, self.memory, &active);
-                }
+            if let Some(active) = active_clobbers
+                && !active.writes.is_empty()
+            {
+                self.vars
+                    .reinit(builder, &mut self.constants, self.memory, &active);
             }
 
             let jump_params = self.generate_params(builder, &target_params);
@@ -600,29 +600,22 @@ impl Compiler<'_> {
         );
     }
 
-    /// An example is worth a thousand words:
+    /// Variables only written indirectly inside a loop and only read
+    /// afterwards can be saved once before the loop and reloaded once
+    /// after, instead of around every iteration:
     ///
     /// ```txt
-    /// fn bar() {
-    ///     x += 1;
-    /// }
-    ///
+    /// fn bar() { x += 1; }
     /// fn foo() {
     ///     x = 0;
-    ///     repeat 1000000 {
-    ///         bar();
-    ///     }
+    ///     repeat 1000000 { bar(); }
     ///     print(x);
     /// }
     /// ```
     ///
-    /// The compiler knows that bar may change x (indirectly),
-    /// and that foo cares about x's value.
+    /// Before:
     ///
-    /// Naively, this means we have to make x's current value visible
-    /// to bar and reload it after every call:
-    ///
-    /// ```txt
+    /// /// ```txt
     /// x = 0;
     /// repeat 1000000 {
     ///     save_to_global_memory(x);
@@ -632,22 +625,15 @@ impl Compiler<'_> {
     /// print(x)
     /// ```
     ///
-    /// However, foo does not need to observe x's updated value until
-    /// after the loop. We can therefore save x once before entering the
-    /// loop and reload it once after:
+    /// `foo` does not observe x until after the loop, so we can transform it into:
     ///
     /// ```txt
     /// x = 0;
     /// save_to_global_memory(x);
-    /// repeat 1000000 {
-    ///     bar();
-    /// }
+    /// repeat 1000000 { bar(); }
     /// x = load_from_global_memory(x);
     /// print(x);
     /// ```
-    ///
-    /// This lets us avoid repeatedly saving and reloading variables whose
-    /// values are only needed after the loop.
     fn vars_to_avoid_clobbering(
         &mut self,
         builder: &mut FunctionBuilder<'_>,

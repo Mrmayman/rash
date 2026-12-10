@@ -219,7 +219,6 @@ impl Compiler<'_> {
         b: &Input,
         builder: &mut FunctionBuilder<'_>,
     ) -> CompStr {
-        // Get strings
         let a = a.get_string(self, builder);
         let b = b.get_string(self, builder);
 

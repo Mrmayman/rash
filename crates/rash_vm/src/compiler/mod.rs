@@ -83,30 +83,20 @@ pub struct Compiler<'compiler> {
     /// type related optimizations, just put in a `|_| Effects::unknown()` to ignore.
     pub custom_block_effects: &'compiler dyn Fn(CustomBlockId) -> Effects,
 
-    /// Temporary buffer to store some data.
-    /// Be careful, don't let multiple things write to this at the same time.
+    /// Don't let multiple things write to this at the same time.
     pub temp_slot4: (Value, StackSlot),
 
-    /// Storing how many loops inside we are right now
-    /// while compiling the current code.
-    /// This is a **compile time value**
-    ///
-    /// # Example
+    /// How many loops deep the code being compiled is (a **compile-time**
+    /// value). Used by [`ScratchBlock::ControlRepeat`] and
+    /// [`ScratchBlock::ControlRepeatUntil`].
     ///
     /// ```txt
-    /// # fn repeat(_: usize) {}
-    /// repeat(10) {
-    ///     repeat(15) {
-    ///         // repeat_stack: 2
-    ///         // since we are 2 loops inside
+    /// repeat(10) {        // repeat_stack: 1
+    ///     repeat(15) {    // repeat_stack: 2
     ///         your code
     ///     }
-    ///     // repeat_stack: 1
-    ///     // since we are 1 loop inside
     /// }
     /// ```
-    ///
-    /// This is used with [`ScratchBlock::ControlRepeat`] and [`ScratchBlock::ControlRepeatUntil`]
     pub repeat_stack: usize,
 
     pub sprite_id: SpriteId,
@@ -598,21 +588,14 @@ impl<'a> Compiler<'a> {
             .save(builder, &mut self.constants, self.memory, &self.effects);
     }
 
-    // Lifetime/ownership of the string:
+    // `s` is embedded into the machine code as a constant, which Rust
+    // doesn't track. Ownership is transferred to `self.static_strings`,
+    // tying its lifetime to the machine code's.
     //
-    // `s` is embedded into the machine code as a constant. The machine code
-    // references it, but Rust doesn't track that reference or its lifetime.
+    // Safe because `static_strings` outlives the machine code,
+    // never modifies the strings, and only drops them on de-init.
     //
-    // We keep `s` alive by transferring ownership to `self.static_strings`,
-    // effectively tying its lifetime to that of the machine code.
-    //
-    // This is safe because `static_strings`:
-    // - Outlives the machine code.
-    // - Never accesses or modifies the strings.
-    // - Only drops them when the machine code is de-initialized.
-    //
-    // The string returned by this function is a separate runtime clone,
-    // with its own independent lifetime.
+    // The returned string is a separate runtime clone with its own lifetime.
     pub fn clone_str(&mut self, builder: &mut FunctionBuilder<'_>, s: RtStr) -> CompStr {
         let [v1, v2] = s.make_constant(builder, &mut self.constants).0;
 

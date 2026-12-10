@@ -122,8 +122,7 @@ impl<'a> Compiler<'a> {
         l: ListId,
         index_int: Value,
     ) -> ScratchValue {
-        // 1-indexed
-        // Let's do an example to illustrate how this works.
+        // Indices are 1-based. Worked example:
         //
         // l = [a, b, c, d, e]
         // internally:

@@ -296,7 +296,6 @@ fn build_argument_names(args: &[String], names: &str) -> Result<HashMap<String, 
 fn load_block(b: &Block, ctx: &mut CompileContext) -> Result<ScratchBlock, Sb3Error> {
     match b.opcode.as_str() {
         "data_setvariableto" => {
-            // b.fields.VARIABLE[1]
             let variable_id = get::variable_field(b)?;
             let variable_ptr = ctx.get_var(variable_id);
 

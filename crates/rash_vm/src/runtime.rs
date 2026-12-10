@@ -242,7 +242,6 @@ impl ProjectBuilder {
         self.runtime.costumes = costumes;
     }
 
-    // This is where all your magic happens :D
     #[must_use]
     pub fn build(mut self) -> Runtime {
         let analysis = self.analyze();
@@ -596,9 +595,7 @@ impl ScratchThread {
 
         let buffer = buffer.make_exec().unwrap();
 
-        // Safety:
-        // If the cranelift compiler is working properly (I hope!)
-        // then this should be safe, as it is a valid function.
+        // Safety: cranelift emitted a valid function into `buffer`.
         let func: JitFunction = unsafe { std::mem::transmute(buffer.as_ptr()) };
 
         Self {

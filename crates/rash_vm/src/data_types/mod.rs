@@ -8,9 +8,6 @@
 //! This module aims to accurately mirror the behaviour of
 //! the Scratch programming language, both in terms of the
 //! types themselves and the conversion behaviour between them.
-//!
-//! Side note: This module is probably the best documented part
-//! of the entire project lol.
 
 use std::cmp::Ordering;
 
@@ -106,13 +103,11 @@ impl std::fmt::Debug for ScratchObject {
 }
 
 impl ScratchObject {
-    /// Checks if the `ScratchObject` is heap allocated.
     #[must_use]
     pub fn is_heap_allocated(&self) -> bool {
         matches!(self, ScratchObject::String(_))
     }
 
-    /// Gets the data type of the `ScratchObject`.
     #[must_use]
     pub fn get_type(&self) -> VarType {
         match self {
@@ -137,7 +132,7 @@ impl ScratchObject {
         su | sn
     }
 
-    /// Gets a number from a `ScratchObject` using implicit convertion.
+    /// Gets a number from a `ScratchObject` using implicit conversion.
     /// Supports `0x` hexadecimal and `0b` binary literal strings.
     ///
     /// # Examples
@@ -177,7 +172,7 @@ impl ScratchObject {
         (self.convert_to_number(), decimal)
     }
 
-    /// Gets a bool from a `ScratchObject` using implicit convertion.
+    /// Gets a bool from a `ScratchObject` using implicit conversion.
     ///
     /// # Rules
     /// - All non zero and NaN numbers are truthy.
@@ -255,9 +250,7 @@ impl ScratchObject {
 #[inline]
 #[must_use]
 pub fn number_to_string(num: f64) -> EcoString {
-    // If number is bigger than this then represent as exponentials.
     const POSITIVE_EXPONENTIAL_THRESHOLD: f64 = 1e21;
-    // If number is smaller than this then represent as exponentials.
     const NEGATIVE_EXPONENTIAL_THRESHOLD: f64 = 2e-6;
 
     if num == 0.0 {
@@ -269,7 +262,6 @@ pub fn number_to_string(num: f64) -> EcoString {
             "-Infinity".into()
         }
     } else if num.abs() >= POSITIVE_EXPONENTIAL_THRESHOLD {
-        // Number so big it is exponential
         // Eg: 1000000000000000000000 is 1e+21
         let formatted = eco_format!("{num:e}");
         if formatted.contains("e-") {
@@ -280,7 +272,6 @@ pub fn number_to_string(num: f64) -> EcoString {
             formatted.replace("e", "e+")
         }
     } else if num.abs() < NEGATIVE_EXPONENTIAL_THRESHOLD {
-        // Number so small it is exponential
         // Eg: 0.0000001 is 1e-7
         eco_format!("{num:e}")
     } else {
@@ -292,9 +283,6 @@ pub fn number_to_string(num: f64) -> EcoString {
 #[must_use]
 pub fn string_to_number(string: &str) -> f64 {
     let s = string.parse().unwrap_or_else(|_| {
-        // Couldn't parse the string normally, so it must be typed strangely.
-        // Checking some edge cases.
-
         let lowercase = string.to_lowercase();
         let string = lowercase.trim();
 
@@ -311,13 +299,11 @@ pub fn string_to_number(string: &str) -> f64 {
     if s.is_nan() { 0.0 } else { s }
 }
 
-/// Takes in string such as "0x10" or "0b10" and converts it to number.
-///
-/// Converts to a number based on the base. Hexadecimal is base 16, binary is base 2
+/// Converts a base-prefixed string such as "0x10" or "0b10" to a number.
 fn convert_base_literal(string: &str, base: u32) -> f64 {
     let hex_number = string.get(2..).unwrap_or_default(); // Cuts off the "0x" or "0b"
     if hex_number.starts_with('+') || hex_number.starts_with('-') {
-        return 0.0; // Real Scratch behaviour btw
+        return 0.0; // Scratch returns 0 for signed base literals
     }
     f64::from(u32::from_str_radix(hex_number, base).unwrap_or_default())
 }
