@@ -34,7 +34,7 @@ fn call_environment_records_argument_types_for_single_call() {
         ),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_arg_types(
         &analysis.custom_blocks[&B].call_site,
@@ -66,7 +66,7 @@ fn call_environment_merges_argument_types_across_call_sites() {
         ),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_arg_types(
         &analysis.custom_blocks[&C].call_site,
@@ -86,7 +86,7 @@ fn call_environment_argument_types_downgrade_on_mismatch() {
         custom_block(B, vec![call_with_args(C, vec![true.into()])]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_arg_types(
         &analysis.custom_blocks[&C].call_site,
@@ -101,7 +101,7 @@ fn call_environment_with_no_arguments_has_empty_argument_types() {
         custom_block(A, vec![call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert!(
         analysis.custom_blocks[&B].call_site.arguments.is_empty(),
@@ -130,7 +130,7 @@ fn call_environment_merges_call_site_and_argument_types_independently() {
         ),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&C].call_site.at_site,
@@ -154,7 +154,7 @@ fn call_environment_argument_types_are_not_polluted_by_parent_context() {
         custom_block(A, vec![set(X, 1.0), call_with_args(B, vec![1.0.into()])]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     // B's arg types come from A's call to B.
     assert_arg_types(
@@ -184,7 +184,7 @@ fn call_environment_argument_types_merge_across_depths() {
         ),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     // Number from A's direct call merges with String from B's call.
     assert_arg_types(
@@ -194,13 +194,16 @@ fn call_environment_argument_types_merge_across_depths() {
 }
 
 #[test]
-fn recursive_block_has_no_argument_types_recorded() {
+fn recursive_block_records_argument_types() {
     let mut builder = project(vec![custom_block(
         A,
         vec![call_with_args(A, vec![1.0.into()])],
     )]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
-    assert!(!analysis.custom_blocks.contains_key(&A));
+    assert_arg_types(
+        &analysis.custom_blocks[&A].call_site,
+        &[VarTypeChecked::Number],
+    );
 }

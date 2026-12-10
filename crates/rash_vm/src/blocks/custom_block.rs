@@ -21,6 +21,7 @@ impl Compiler<'_> {
         is_screen_refresh: bool,
     ) {
         let mut effects = (self.custom_block_effects)(custom_block_id);
+        let callee_can_yield = effects.yields || effects.is_unknown;
         effects.set_direct(true);
         effects
             .writes
@@ -63,7 +64,7 @@ impl Compiler<'_> {
         }
         let slot_ptr = builder.ins().stack_addr(I64, stack_slot, 0);
 
-        if is_screen_refresh && self.is_inherently_pausable {
+        if is_screen_refresh && self.is_inherently_pausable && callee_can_yield {
             let inst = self.call_function(
                 builder,
                 callbacks::custom_block::CALL_SCREEN_REFRESH,

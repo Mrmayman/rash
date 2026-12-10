@@ -114,7 +114,6 @@ impl<R: Read + Seek> ProjectLoader<R> {
         }
 
         self.load_original_var_values(&mut builder, &variable_map, &list_map);
-        // TODO: self.load_original_list_values(&mut builder, &list_map);
 
         sprite_order.sort_by_key(|(_, order)| *order);
         let sprite_order = sprite_order.into_iter().map(|(id, _)| id).collect();

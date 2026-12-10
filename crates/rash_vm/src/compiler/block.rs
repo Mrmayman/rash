@@ -4,7 +4,7 @@ use rash_core::RotationStyle;
 
 use crate::{
     Input, Ptr,
-    effects::{SkipFlags, VarTypeChecked, VariableWrite},
+    effects::{SkipFlags, TypeLattice, VariableWrite},
     input_primitives::ListId,
     runtime::CustomBlockId,
 };
@@ -129,13 +129,13 @@ pub enum ScratchBlock {
 
 impl ScratchBlock {
     #[must_use]
-    pub fn return_type(
+    pub fn return_type<T: TypeLattice>(
         &self,
-        vartype: &mut impl FnMut(Ptr) -> VariableWrite,
-        localtype: &impl Fn(usize) -> VariableWrite,
-        listtype: &impl Fn(ListId) -> VariableWrite,
-        args_list: &impl Fn(usize) -> VariableWrite,
-    ) -> Option<VariableWrite> {
+        vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
+        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        listtype: &impl Fn(ListId) -> VariableWrite<T>,
+        args_list: &impl Fn(usize) -> VariableWrite<T>,
+    ) -> Option<VariableWrite<T>> {
         match self {
             ScratchBlock::VarRead(ptr) => Some(vartype(*ptr)),
             ScratchBlock::LocalsGet(n) => Some(localtype(*n)),
@@ -146,7 +146,7 @@ impl ScratchBlock {
             | ScratchBlock::OpLog(_)
             | ScratchBlock::OpAsin(_)
             | ScratchBlock::OpAcos(_)
-            | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::new_no_skip(VarTypeChecked::Number)),
+            | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::new_no_skip(T::NUMBER)),
             ScratchBlock::FunctionGetArg(n) => Some(args_list(*n)),
 
             ScratchBlock::ListRead(l, _) => Some(listtype(*l)),
@@ -154,8 +154,8 @@ impl ScratchBlock {
             ScratchBlock::ListAsValue(l) => {
                 let l = listtype(*l);
                 Some(VariableWrite::new(
-                    VarTypeChecked::String,
-                    if let VarTypeChecked::String | VarTypeChecked::Object = l.ty {
+                    T::STRING,
+                    if l.ty == T::STRING || l.ty == T::OBJECT || l.ty.is_unknown() {
                         l.skip
                     } else {
                         SkipFlags::UTF16
@@ -184,27 +184,26 @@ impl ScratchBlock {
             | ScratchBlock::OpExp(_)
             | ScratchBlock::OpExp10(_)
             | ScratchBlock::OpAtan(_)
-            | ScratchBlock::OpStrLen(_) => {
-                Some(VariableWrite::new(VarTypeChecked::Number, SkipFlags::NAN))
-            }
+            | ScratchBlock::OpStrLen(_) => Some(VariableWrite::new(T::NUMBER, SkipFlags::NAN)),
+
             ScratchBlock::OpStrLetterOf(_, s) => Some(VariableWrite::new(
-                VarTypeChecked::String,
+                T::STRING,
                 s.get_skip(vartype, localtype, listtype, args_list),
             )),
             ScratchBlock::OpStrJoin(a, b) => Some(VariableWrite::new(
-                VarTypeChecked::String,
+                T::STRING,
                 a.get_skip(vartype, localtype, listtype, args_list)
                     & b.get_skip(vartype, localtype, listtype, args_list),
             )),
+
             ScratchBlock::OpAnd(_, _)
             | ScratchBlock::OpNot(_)
             | ScratchBlock::OpOr(_, _)
             | ScratchBlock::OpStrContains(_, _)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::OpCmp(_, _, _)
-            | ScratchBlock::ListContains(_, _) => {
-                Some(VariableWrite::new_no_skip(VarTypeChecked::Bool))
-            }
+            | ScratchBlock::ListContains(_, _) => Some(VariableWrite::new_no_skip(T::BOOL)),
+
             ScratchBlock::VarSet(_, _)
             | ScratchBlock::VarChange(_, _)
             | ScratchBlock::ControlIf(_, _)

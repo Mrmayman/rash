@@ -21,6 +21,7 @@ const C: CustomBlockId = CustomBlockId(2);
 mod args;
 mod flag;
 mod inline;
+mod stress_test;
 mod types;
 
 fn call(id: CustomBlockId) -> ScratchBlock {
@@ -81,7 +82,7 @@ fn project(custom_blocks: Vec<Script>) -> ProjectBuilder {
 fn custom_block_empty() {
     let mut builder = project(vec![custom_block(A, vec![])]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     let a = &analysis.custom_blocks[&A].effects;
 
@@ -101,7 +102,7 @@ fn custom_block_empty() {
 fn custom_block_direct_write() {
     let mut builder = project(vec![custom_block(A, vec![set(X, 1.0)])]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -118,7 +119,7 @@ fn custom_block_multiple_direct_writes() {
         vec![set(X, 1.0), set(Y, true), set(Z, "hello")],
     )]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -143,7 +144,7 @@ fn caller_inherits_called_block_effects() {
         custom_block(B, vec![call(A)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -167,7 +168,7 @@ fn transitive_effects_propagate() {
         custom_block(A, vec![call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&C].effects,
@@ -194,7 +195,7 @@ fn direct_and_called_effects_are_merged() {
         custom_block(A, vec![set(Y, true), call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -216,7 +217,7 @@ fn called_block_has_multiple_callers() {
         custom_block(B, vec![call(C)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -245,7 +246,7 @@ fn call_environment_contains_effects_at_call_site() {
         custom_block(A, vec![set(Y, 1.0), call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert!(
         analysis
@@ -269,7 +270,7 @@ fn call_environment_merges_multiple_call_sites() {
         custom_block(B, vec![set(X, 2.0), set(Y, true), set(Z, true), call(C)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert!(
         analysis
@@ -297,7 +298,7 @@ fn call_environment_represents_state_before_call() {
         custom_block(A, vec![set(X, 123.0), set(Y, true), call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&B].call_site.at_site,
@@ -320,7 +321,7 @@ fn called_block_is_reanalyzed_after_callee_changes() {
         custom_block(A, vec![call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -339,7 +340,7 @@ fn called_effects_are_indirect_in_caller() {
         custom_block(B, vec![call(A)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert!(analysis.custom_blocks[&A].effects.writes[&X].direct);
     assert!(!analysis.custom_blocks[&B].effects.writes[&X].direct);
@@ -353,7 +354,7 @@ fn yielding_callee_makes_caller_yield() {
         custom_block(B, vec![call(A)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert!(analysis.custom_blocks[&A].effects.yields);
     assert!(analysis.custom_blocks[&A].effects.is_unknown);
@@ -369,7 +370,7 @@ fn call_environment_excludes_writes_after_call() {
         custom_block(A, vec![call(B), set(X, 1.0)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert!(
         analysis.custom_blocks[&B]
@@ -391,7 +392,7 @@ fn if_else_writes_same_type_preserved() {
         )],
     )]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -406,12 +407,12 @@ fn if_without_else_makes_write_optional() {
         vec![ScratchBlock::ControlIf(true.into(), vec![set(X, 1.0)])],
     )]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
-    // X may be written as Number, or it may keep its previous value (Object).
+    // X starts at Number(0.0) and is only ever written Number, so it stays Number.
     assert_writes(
         &analysis.custom_blocks[&A].effects,
-        &[(X, VarTypeChecked::Object)],
+        &[(X, VarTypeChecked::Number)],
     );
 }
 
@@ -426,7 +427,7 @@ fn if_else_writes_different_types_downgrade_to_object() {
         )],
     )]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&A].effects,
@@ -445,11 +446,13 @@ fn if_else_merges_distinct_writes_as_optional() {
         )],
     )]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
+    // X starts at Number(0.0) and else keeps it Number; Y starts at Number(0.0)
+    // and then-branch keeps it Number while else writes Bool -> Object.
     assert_writes(
         &analysis.custom_blocks[&A].effects,
-        &[(X, VarTypeChecked::Object), (Y, VarTypeChecked::Object)],
+        &[(X, VarTypeChecked::Number), (Y, VarTypeChecked::Object)],
     );
 }
 
@@ -466,7 +469,7 @@ fn call_environment_propagates_through_call_chain() {
         custom_block(A, vec![set(X, 1.0), call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&B].call_site.at_site,
@@ -490,7 +493,7 @@ fn call_environment_propagates_through_deep_chain() {
         custom_block(A, vec![set(X, 1.0), call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&d_id].call_site.at_site,
@@ -513,7 +516,7 @@ fn call_environment_merges_branches_at_different_depths() {
         custom_block(A, vec![set(X, 1.0), call(B), call(C)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert_writes(
         &analysis.custom_blocks[&C].call_site.at_site,
@@ -522,114 +525,110 @@ fn call_environment_merges_branches_at_different_depths() {
 }
 
 #[test]
-fn cycle_member_call_site_is_unknown() {
-    // C is only ever called from A, which is part of a cycle and so
-    // is never analyzed. C itself is still analyzed, but no call-site
-    // contribution reaches it.
+fn cycle_member_call_site_is_analyzed() {
+    // A <-> B is a cycle, and A calls C. Since A is analyzed, C receives
+    // A's call-site state.
     let mut builder = project(vec![
         custom_block(A, vec![call(B), call(C)]),
         custom_block(B, vec![call(A)]),
         custom_block(C, vec![]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
     assert!(
         analysis.custom_blocks.contains_key(&C),
-        "C should still be analyzed"
+        "C should be analyzed"
     );
-    assert!(
-        analysis.custom_blocks[&C].call_site.at_site.is_unknown,
-        "no valid call site reaches C, so its call_site must be unknown"
-    );
+    assert_writes(&analysis.custom_blocks[&C].call_site.at_site, &[]);
 }
 
-// --- Recursion / cycle bail-out ---
-// Replaces the commented-out "converges" tests. The analysis does NOT
-// resolve recursive blocks; it drops them from every output map.
+// --- Recursion ---
 
 #[test]
-fn self_recursive_block_is_not_analyzed() {
+fn self_recursive_block_is_analyzed() {
     let mut builder = project(vec![custom_block(A, vec![set(X, 1.0), call(A)])]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
-    assert!(
-        !analysis.custom_blocks.contains_key(&A),
-        "self-recursive block should be absent"
+    assert_writes(
+        &analysis.custom_blocks[&A].effects,
+        &[(X, VarTypeChecked::Number)],
     );
 }
 
 #[test]
-fn mutually_recursive_blocks_are_not_analyzed() {
+fn mutually_recursive_blocks_are_analyzed() {
     let mut builder = project(vec![
         custom_block(A, vec![set(X, 1.0), call(B)]),
         custom_block(B, vec![set(Y, true), call(A)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
-    assert!(!analysis.custom_blocks.contains_key(&A));
-    assert!(!analysis.custom_blocks.contains_key(&B));
+    assert_writes(
+        &analysis.custom_blocks[&A].effects,
+        &[(X, VarTypeChecked::Number), (Y, VarTypeChecked::Bool)],
+    );
+    assert_writes(
+        &analysis.custom_blocks[&B].effects,
+        &[(X, VarTypeChecked::Number), (Y, VarTypeChecked::Bool)],
+    );
+    assert_eq!(analysis.var_types[&Y].ty, VarTypeChecked::Object);
 }
 
 #[test]
-fn caller_of_recursive_block_is_not_analyzed() {
-    // B calls A, but A is self-recursive, so B is stuck too.
+fn caller_of_recursive_block_is_analyzed() {
     let mut builder = project(vec![
         custom_block(A, vec![call(A)]),
         custom_block(B, vec![call(A)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
-    assert!(!analysis.custom_blocks.contains_key(&A));
-    assert!(!analysis.custom_blocks.contains_key(&B));
+    assert_writes(&analysis.custom_blocks[&A].effects, &[]);
+    assert_writes(&analysis.custom_blocks[&B].effects, &[]);
 }
 
 #[test]
 fn non_recursive_leaf_called_from_cycle_is_still_analyzed() {
-    // A <-> B is a cycle; A also calls leaf C.
-    // C's analyzability depends only on its own callees, so it must
-    // still resolve even though its caller doesn't.
     let mut builder = project(vec![
         custom_block(A, vec![call(B), call(C)]),
         custom_block(B, vec![call(A)]),
         custom_block(C, vec![set(X, 1.0)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
-    assert!(!analysis.custom_blocks.contains_key(&A));
-    assert!(!analysis.custom_blocks.contains_key(&B));
+    assert_writes(&analysis[&A].effects, &[(X, VarTypeChecked::Number)]);
+    assert_writes(&analysis[&B].effects, &[(X, VarTypeChecked::Number)]);
     assert_writes(&analysis[&C].effects, &[(X, VarTypeChecked::Number)]);
 }
 
 #[test]
 fn cycle_analysis_terminates_without_hanging() {
-    // Single SCC {A, B, C}. Nothing resolves; loop must exit on the
-    // first pass with no changes.
     let mut builder = project(vec![
         custom_block(A, vec![call(B)]),
         custom_block(B, vec![call(C)]),
         custom_block(C, vec![call(A), call(B)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
+    let analysis = builder.analyze();
 
-    assert!(!analysis.custom_blocks.contains_key(&A));
-    assert!(!analysis.custom_blocks.contains_key(&B));
-    assert!(!analysis.custom_blocks.contains_key(&C));
+    assert_writes(&analysis.custom_blocks[&A].effects, &[]);
+    assert_writes(&analysis.custom_blocks[&B].effects, &[]);
+    assert_writes(&analysis.custom_blocks[&C].effects, &[]);
 }
 
 #[test]
 fn all_recursive_project_terminates_immediately() {
-    // Degenerate case: no block is analyzable at all.
     let mut builder = project(vec![
         custom_block(A, vec![call(B)]),
         custom_block(B, vec![call(A)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks();
-    assert!(analysis.custom_blocks.is_empty());
+    let analysis = builder.analyze();
+
+    assert_writes(&analysis.custom_blocks[&A].effects, &[]);
+    assert_writes(&analysis.custom_blocks[&B].effects, &[]);
 }

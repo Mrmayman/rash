@@ -142,7 +142,16 @@ impl VarStore for GenericVarStore {
         _: &mut FunctionBuilder,
         _: &mut ConstantMap,
         _: &[ScratchObject],
-        _: &Effects,
+        effects: &Effects,
     ) {
+        if effects.is_unknown {
+            self.variable_types.clear();
+        } else {
+            for (ptr, write) in &effects.writes {
+                if self.variable_types.get(ptr).is_some_and(|n| n != write) {
+                    self.variable_types.remove(ptr);
+                }
+            }
+        }
     }
 }

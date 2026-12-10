@@ -16,7 +16,7 @@ fn green_flag_contributes_call_site_to_callee() {
         custom_block(A, vec![]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks_with(false);
+    let analysis = builder.analyze_with(false);
 
     // A has no blocks of its own, but the green flag's pre-call state
     // should still be visible as A's call-site environment.
@@ -34,7 +34,7 @@ fn green_flag_call_site_propagates_transitively() {
         custom_block(B, vec![]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks_with(false);
+    let analysis = builder.analyze_with(false);
 
     // B sees the green flag's X *plus* A's local Y write. Verifies the
     // fixed-point pass threads green-flag state through multiple hops.
@@ -51,7 +51,7 @@ fn green_flag_writes_after_call_are_excluded() {
         custom_block(A, vec![]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks_with(false);
+    let analysis = builder.analyze_with(false);
 
     assert!(
         analysis.custom_blocks[&A]
@@ -71,7 +71,7 @@ fn multiple_green_flags_merge_call_sites() {
         custom_block(A, vec![]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks_with(false);
+    let analysis = builder.analyze_with(false);
 
     // Two independent entry points with conflicting types must both be
     // represented; the variable downgrades to Object.
@@ -88,7 +88,7 @@ fn single_green_flag_multiple_calls_merge_states() {
         custom_block(A, vec![]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks_with(false);
+    let analysis = builder.analyze_with(false);
 
     // X is written before both calls (Number); Y only before the second,
     // so it becomes optional → Object.
@@ -105,11 +105,9 @@ fn green_flag_contributes_call_site_to_recursive_block() {
         custom_block(A, vec![call(A)]),
     ]);
 
-    let analysis = builder.analyze_custom_blocks_with(false);
+    let analysis = builder.analyze_with(false);
 
-    // A is self-recursive, so it never enters `effects_by_block`…
-    assert!(analysis.custom_blocks[&A].effects.is_unknown);
-    // …but the green flag still supplies its call-site state.
+    assert_writes(&analysis.custom_blocks[&A].effects, &[]);
     assert_writes(
         &analysis.custom_blocks[&A].call_site.at_site,
         &[(X, VarTypeChecked::Number)],

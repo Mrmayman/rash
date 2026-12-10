@@ -245,7 +245,7 @@ impl ProjectBuilder {
     // This is where all your magic happens :D
     #[must_use]
     pub fn build(mut self) -> Runtime {
-        let analysis = self.analyze_custom_blocks();
+        let analysis = self.analyze();
 
         self.runtime.memory = (0..analysis.var_buf_len)
             .into_iter()
@@ -327,8 +327,11 @@ impl ProjectBuilder {
                         .map_or(Effects::unknown(), |n| n.effects.clone())
                 },
                 &|ptr| {
-                    a.and_then(|a| a.call_site.at_site.writes.get(&ptr).copied())
-                        .unwrap_or_else(|| global_var_type(ptr))
+                    let global = global_var_type(ptr);
+                    a.filter(|a| !a.call_site.at_site.is_unknown)
+                        .and_then(|a| a.call_site.at_site.writes.get(&ptr).copied())
+                        .map(|site| global.refine(site))
+                        .unwrap_or(global)
                 },
                 a.map(|n| n.call_site.arguments.as_slice())
                     .unwrap_or_default(),

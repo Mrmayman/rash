@@ -98,7 +98,7 @@ impl Compiler<'_> {
         loop_value: Value,
         is_guaranteed_to_run: bool,
     ) {
-        let effects = self.effects(blocks);
+        let effects = self.effects(&blocks);
         let zero = self.constants.get_int(0, builder);
 
         if !is_guaranteed_to_run && !effects.yields {
@@ -182,8 +182,17 @@ impl Compiler<'_> {
 
         self.clobber_stack
             .retain(|n| !clobber.writes.contains_key(n));
-        self.vars
-            .reinit(builder, &mut self.constants, self.memory, &clobber);
+        let unknown = Effects::unknown();
+        self.vars.reinit(
+            builder,
+            &mut self.constants,
+            self.memory,
+            if !self.vars.uses_block_params() && effects.is_unknown {
+                &unknown
+            } else {
+                &clobber
+            },
+        );
     }
 
     fn hoist_vars_out_of_body(
@@ -200,48 +209,40 @@ impl Compiler<'_> {
             .filter(|n| n.1.ty == VarTypeChecked::Object)
             .map(|n| n.0)
             .collect();
-        let mut hoistable = HashMap::new();
+        let mut forbidden: HashSet<Ptr> = HashSet::new();
+        let mut hoistable: HashMap<Ptr, VarTypeChecked> = HashMap::new();
+
         for block in blocks {
-            block.walk(
-                &mut |n| {
-                    if let ScratchBlock::LocalsWith(_, _) = n {
-                        return true;
-                    } else if let ScratchBlock::VarSet(ptr, i) = n
-                        && any_vars.contains(ptr)
-                        && !self.effects(i).reads.contains(ptr)
-                        && effects
-                            .writes
-                            .get(ptr)
-                            .is_some_and(|w| w.ty != VarTypeChecked::Object)
-                        && let expected = i
-                            .expected_type(
-                                &|v| self.vars.get_type(v),
-                                &|n| self.get_local_type(n),
-                                &|l| self.lists.get_type(l),
-                                &|i| self.args_list[i].into(),
-                            )
-                            .ty
-                        && expected != VarTypeChecked::Object
-                    {
-                        if !hoistable.contains_key(ptr) {
-                            hoistable.insert(*ptr, Some(expected));
-                        }
-                    } else if let ScratchBlock::VarRead(ptr) | ScratchBlock::VarChange(ptr, _) = n
-                        && any_vars.contains(ptr)
-                    {
-                        if !hoistable.contains_key(ptr) {
-                            hoistable.insert(*ptr, None);
-                        }
+            if let ScratchBlock::VarSet(ptr, i) = block {
+                let rhs_eff = self.effects(i);
+                forbidden.extend(rhs_eff.reads.iter().copied());
+                if any_vars.contains(ptr)
+                    && !forbidden.contains(ptr)
+                    && effects
+                        .writes
+                        .get(ptr)
+                        .is_some_and(|w| w.ty != VarTypeChecked::Object)
+                {
+                    let expected = i
+                        .expected_type(
+                            &|v| self.vars.get_type(v),
+                            &|n| self.get_local_type(n),
+                            &|l| self.lists.get_type(l),
+                            &|i| self.args_list[i].into(),
+                        )
+                        .ty;
+                    if expected != VarTypeChecked::Object {
+                        hoistable.entry(*ptr).or_insert(expected);
+                        continue;
                     }
-                    false
-                },
-                true,
-            );
+                }
+                forbidden.insert(*ptr);
+            } else {
+                let eff = self.effects(block);
+                forbidden.extend(eff.reads.iter().copied());
+                forbidden.extend(eff.writes.keys().copied());
+            }
         }
-        let hoistable: HashMap<_, _> = hoistable
-            .into_iter()
-            .filter_map(|(k, v)| v.map(|v| (k, v)))
-            .collect();
         if hoistable.is_empty() {
             return false;
         }
@@ -254,7 +255,7 @@ impl Compiler<'_> {
             .map(|(ptr, ty)| ScratchBlock::VarSet(ptr, ty.default_value()))
             .collect();
 
-        let mut inner_effects = self.effects(hoist_sets.as_slice());
+        let mut inner_effects = self.effects(&hoist_sets.as_slice());
         inner_effects.sequence(effects, &|v| self.vars.get_type(v));
 
         self.control_if_inner(
@@ -276,7 +277,7 @@ impl Compiler<'_> {
         let loop_block = builder.create_block();
         let end_block = builder.create_block();
 
-        let effects = self.effects(blocks);
+        let effects = self.effects(&blocks);
         let clobber = self.vars_to_avoid_clobbering(builder, &effects);
 
         let final_params = effects.create_params(builder, loop_block, &*self.vars);
@@ -303,7 +304,7 @@ impl Compiler<'_> {
             .retain(|n| !clobber.writes.contains_key(n));
     }
 
-    fn effects(&mut self, t: impl CheckEffects) -> Effects {
+    fn effects(&mut self, t: &impl CheckEffects) -> Effects {
         t.effects(
             &self.custom_block_effects,
             &|v| self.vars.get_type(v),
@@ -366,7 +367,7 @@ impl Compiler<'_> {
         builder: &mut FunctionBuilder<'_>,
         then: &[ScratchBlock],
     ) {
-        let effects = self.effects(then);
+        let effects = self.effects(&then);
         self.control_if_inner(
             condition,
             |compiler, builder, n| n.get_bool(compiler, builder),
@@ -414,8 +415,18 @@ impl Compiler<'_> {
         } else {
             self.constants = old_consts;
         }
-        self.vars = old_vars;
-        self.vars.extend(final_params);
+
+        if !self.vars.uses_block_params() && effects.is_unknown {
+            self.vars.reinit(
+                builder,
+                &mut self.constants,
+                self.memory,
+                &Effects::unknown(),
+            );
+        } else {
+            self.vars = old_vars;
+            self.vars.extend(final_params);
+        }
     }
 
     fn generate_params(
@@ -475,8 +486,8 @@ impl Compiler<'_> {
         else_blocks: &[ScratchBlock],
     ) {
         let effects = self
-            .effects(then_blocks)
-            .or(&self.effects(else_blocks), &|v| self.vars.get_type(v));
+            .effects(&then_blocks)
+            .or(&self.effects(&else_blocks), &|v| self.vars.get_type(v));
 
         let then_block = builder.create_block();
         let else_block = builder.create_block();
@@ -516,8 +527,17 @@ impl Compiler<'_> {
         } else {
             self.constants = old_consts;
         }
-        self.vars = old_vars;
-        self.vars.extend(final_params);
+        if !self.vars.uses_block_params() && effects.is_unknown {
+            self.vars.reinit(
+                builder,
+                &mut self.constants,
+                self.memory,
+                &Effects::unknown(),
+            );
+        } else {
+            self.vars = old_vars;
+            self.vars.extend(final_params);
+        }
     }
 
     pub fn control_repeat_until(
@@ -530,7 +550,7 @@ impl Compiler<'_> {
         let loop_block = builder.create_block();
         let end_block = builder.create_block();
 
-        let mut effects = self.effects(body);
+        let mut effects = self.effects(&body);
         // Also consider condition (evaluated every iteration)
         effects.sequence(&self.effects(input), &|v| self.vars.get_type(v));
 
@@ -567,8 +587,17 @@ impl Compiler<'_> {
         // Reload everything that was only written indirectly inside the loop.
         self.clobber_stack
             .retain(|n| !clobber.writes.contains_key(n));
-        self.vars
-            .reinit(builder, &mut self.constants, self.memory, &clobber);
+        let unknown = Effects::unknown();
+        self.vars.reinit(
+            builder,
+            &mut self.constants,
+            self.memory,
+            if !self.vars.uses_block_params() && effects.is_unknown {
+                &unknown
+            } else {
+                &clobber
+            },
+        );
     }
 
     /// An example is worth a thousand words:
