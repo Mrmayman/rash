@@ -441,7 +441,7 @@ impl Runtime {
         }
     }
 
-    pub fn update(&mut self, state: &mut RunState) -> bool {
+    pub fn update(&mut self, state: *mut RunState) -> bool {
         self.sort();
 
         let mut ended_threads = Vec::new();
@@ -622,8 +622,8 @@ impl ScratchThread {
     ///   may result in panics or undefined behaviour).
     /// - There hopefully aren't any compiler bugs
     ///   creating broken code
-    pub(crate) unsafe fn tick(&mut self, scripts: &SpawnableScripts, state: &mut RunState) -> bool {
-        let h = state.profiler.start("thread");
+    pub(crate) unsafe fn tick(&mut self, scripts: &SpawnableScripts, state: *mut RunState) -> bool {
+        let h = unsafe { &*state }.profiler.start("thread");
         if self.jumped_point.is_done() {
             return true;
         }
@@ -640,26 +640,26 @@ impl ScratchThread {
             }
         }
 
-        let state_raw = &raw mut *state;
-        let sprite_state = state
+        let sprite_state = unsafe { &mut *state }
             .sprites
             .get_mut(self.sprite_id.0 as usize)
             .map(|n| &raw mut *n)
             .unwrap_or_default();
         let result = unsafe {
+            // Warning: do not mutate sprite_state and state together as they alias.
             (self.func)(
                 self.jumped_point,
                 &raw mut self.stack_repeat,
                 self.arguments.as_ptr(),
                 scripts,
-                state_raw,
+                state,
                 u8::from(self.is_screen_refresh),
                 &raw mut self.child_thread,
                 sprite_state,
             )
         };
         self.jumped_point = result;
-        state.profiler.stop(h);
+        unsafe { &*state }.profiler.stop(h);
 
         result.is_done()
     }

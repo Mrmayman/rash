@@ -582,7 +582,11 @@ impl Compiler<'_> {
         builder.switch_to_block(end_block);
         self.vars = old_vars;
         self.vars.extend(final_params);
-        self.constants = old_constants;
+        if effects.yields {
+            self.constants.clear();
+        } else {
+            self.constants = old_constants;
+        }
 
         // Reload everything that was only written indirectly inside the loop.
         self.clobber_stack
@@ -615,7 +619,7 @@ impl Compiler<'_> {
     ///
     /// Before:
     ///
-    /// /// ```txt
+    /// ```txt
     /// x = 0;
     /// repeat 1000000 {
     ///     save_to_global_memory(x);
