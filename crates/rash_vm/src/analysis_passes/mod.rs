@@ -732,13 +732,12 @@ fn inline_inner<W, T>(
         }
 
         // --- Do the inline ---
-        // Rewrite the callee's body: `FunctionGetArg` becomes `LocalsGet`.
         let mut blocks_to_inline = s.blocks.clone();
         for b in &mut blocks_to_inline {
             b.walk_mut(
                 &mut |b| {
                     if let ScratchBlock::FunctionGetArg(n) = b {
-                        *b = ScratchBlock::LocalsGet(*n);
+                        *b = ScratchBlock::InlinedFunctionGetArg(*n);
                     }
                 },
                 true,
@@ -761,7 +760,7 @@ fn inline_inner<W, T>(
                             && id == child
                         {
                             replaced = true;
-                            *b = ScratchBlock::LocalsWith(
+                            *b = ScratchBlock::InlinedFunction(
                                 std::mem::take(args),
                                 blocks_to_inline.clone(),
                             );

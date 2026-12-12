@@ -1,3 +1,5 @@
+use std::mem::offset_of;
+
 use cranelift::{
     codegen::ir::{
         InstBuilder, MemFlagsData, Value,
@@ -13,6 +15,7 @@ use crate::{
     compiler::Compiler,
     effects::VarTypeChecked,
     input_primitives::{CompObj, CompStr, ScratchValue},
+    lists::ScratchListDummy,
 };
 
 impl<'a> Compiler<'a> {
@@ -135,7 +138,12 @@ impl<'a> Compiler<'a> {
 
         let (list_ptr, list_ty) = self.lists.get(l, builder, &mut self.constants);
         // cap (capacity) = 8 = 0b1000
-        let cap = builder.ins().load(I32, MemFlagsData::new(), list_ptr, 12);
+        let cap = builder.ins().load(
+            I32,
+            MemFlagsData::new(),
+            list_ptr,
+            offset_of!(ScratchListDummy, cap) as i32,
+        );
         let cap = builder.ins().uextend(I64, cap);
         // mask = cap - 1 = 7 = 0b0111
         let mask = builder.ins().isub(cap, one);
@@ -144,7 +152,12 @@ impl<'a> Compiler<'a> {
         // sanitized_idx (1) == 1 -> true
         let within_bounds = builder.ins().icmp(IntCC::Equal, sanitized_idx, zero_idx);
 
-        let buf_ptr = builder.ins().load(I64, MemFlagsData::new(), list_ptr, 0);
+        let buf_ptr = builder.ins().load(
+            I64,
+            MemFlagsData::new(),
+            list_ptr,
+            offset_of!(ScratchListDummy, ptr) as i32,
+        );
         let elem_size = self
             .constants
             .get_int(list_ty.ty.size_bytes() as i64, builder);
@@ -174,7 +187,7 @@ impl<'a> Compiler<'a> {
         let (list_ptr, _) = self.lists.get(l, builder, &mut self.constants);
         let expected = index.expected_type(
             &|n| self.vars.get_type(n),
-            &|n| self.get_local_type(n),
+            &|n| self.get_inlined_arg_type(n),
             &|n| self.lists.get_type(n),
             &|i| self.args_list[i].into(),
         );
@@ -184,7 +197,12 @@ impl<'a> Compiler<'a> {
                 && (s == "random" || s == "any")
             {
                 // Compile-time "random"/"any"
-                let len = builder.ins().load(I32, MemFlagsData::new(), list_ptr, 8);
+                let len = builder.ins().load(
+                    I32,
+                    MemFlagsData::new(),
+                    list_ptr,
+                    offset_of!(ScratchListDummy, len) as i32,
+                );
                 let len = builder.ins().uextend(I64, len);
                 let res = self.call_function(builder, op::RANDOM_INT_UPTO, &[I64], &[I64], &[len]);
                 builder.inst_results(res)[0]
@@ -192,7 +210,12 @@ impl<'a> Compiler<'a> {
                 && s == "last"
             {
                 // Compile-time "last"
-                let len = builder.ins().load(I32, MemFlagsData::new(), list_ptr, 8);
+                let len = builder.ins().load(
+                    I32,
+                    MemFlagsData::new(),
+                    list_ptr,
+                    offset_of!(ScratchListDummy, len) as i32,
+                );
                 builder.ins().uextend(I64, len)
             } else {
                 // Runtime "last"/"random"/"any"

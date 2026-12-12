@@ -36,7 +36,7 @@ impl ScratchBlock {
             ScratchBlock::MotionSetRotationStyle(style) => {
                 format!("motion.set_rotation_style({})", style.to_scratch_str())
             }
-            ScratchBlock::LocalsGet(n) => format!("l{n}"),
+            ScratchBlock::InlinedFunctionGetArg(n) => format!("l{n}"),
             ScratchBlock::ControlWaitUntil(i) => func_call_inner("wait_until", &[i]),
             ScratchBlock::OpAdd(input, input1) => op_inner("+", input, input1),
             ScratchBlock::OpSub(input, input1) => op_inner("-", input, input1),
@@ -97,18 +97,18 @@ impl ScratchBlock {
                 body(else_, indent),
                 pad(indent),
             ),
-            ScratchBlock::LocalsWith(locals, blocks) => {
-                if locals.is_empty() {
-                    format!("do {{\n{}{}}}", body(blocks, indent), pad(indent))
+            ScratchBlock::InlinedFunction(args, blocks) => {
+                if args.is_empty() {
+                    format!("def () {{\n{}{}}}", body(blocks, indent), pad(indent))
                 } else {
-                    let declare = locals
+                    let declare = args
                         .iter()
                         .enumerate()
                         .map(|(i, n)| format!("l{i} = {}", n.format(0)))
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!(
-                        "with {declare} do {{\n{}{}}}",
+                        "def ({declare}) {{\n{}{}}}",
                         body(blocks, indent),
                         pad(indent)
                     )

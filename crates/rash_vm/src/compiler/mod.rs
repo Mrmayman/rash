@@ -33,6 +33,7 @@ use crate::{
     effects::{Effects, SkipFlags, VariableWrite, analyze},
     input_primitives::{CompObj, CompStr, Ptr, RtStr, ScratchValue},
     jit_func::JitArgs,
+    lists::ScratchListDummy,
     runtime::CustomBlockId,
     variable_storage::{GenericVarStore, SsaVarStore, VarStore, VariableSlot},
 };
@@ -55,7 +56,7 @@ pub struct Compiler<'compiler> {
 
     /// See [`Compiler::vars_to_avoid_clobbering`] for more info.
     pub clobber_stack: HashSet<Ptr>,
-    pub locals_stack: Vec<Vec<(ScratchValue, SkipFlags)>>,
+    pub inlined_func_args_stack: Vec<Vec<(ScratchValue, SkipFlags)>>,
     pub inline_jump_stack: Vec<InlineJumpTarget>,
     /// Before:
     ///
@@ -162,7 +163,7 @@ impl<'a> Compiler<'a> {
             repeat_stack: 0,
             static_strings: Vec::new(),
             clobber_stack: HashSet::new(),
-            locals_stack: Vec::new(),
+            inlined_func_args_stack: Vec::new(),
             inline_jump_stack: Vec::new(),
             move_optimize: Ptr(usize::MAX),
             memory,
@@ -225,14 +226,14 @@ impl<'a> Compiler<'a> {
             ScratchBlock::ControlWaitUntil(input) => {
                 self.control_repeat_until(builder, input, &[ScratchBlock::ScreenRefresh]);
             }
-            ScratchBlock::LocalsWith(locals, blocks) => {
-                self.control_locals_with(builder, locals, blocks);
+            ScratchBlock::InlinedFunction(args, blocks) => {
+                self.control_inlined_fn(builder, args, blocks);
             }
-            ScratchBlock::LocalsGet(n) => {
+            ScratchBlock::InlinedFunctionGetArg(n) => {
                 return self
-                    .locals_stack
+                    .inlined_func_args_stack
                     .last()
-                    .and_then(|locals| locals.get(*n))
+                    .and_then(|args| args.get(*n))
                     .map(|n| n.0)
                     .map(|n| n.clone_in_code(self, builder));
             }
@@ -536,7 +537,12 @@ impl<'a> Compiler<'a> {
             }
             ScratchBlock::ListLength(l) => {
                 let (ptr, _) = self.lists.get(*l, builder, &mut self.constants);
-                let len = builder.ins().load(I32, MemFlagsData::new(), ptr, 8);
+                let len = builder.ins().load(
+                    I32,
+                    MemFlagsData::new(),
+                    ptr,
+                    offset_of!(ScratchListDummy, len) as i32,
+                );
                 let len = builder.ins().fcvt_from_uint(F64, len);
                 return Some(ScratchValue::Num(len));
             }
@@ -612,10 +618,10 @@ impl<'a> Compiler<'a> {
         self.temp_slot_read_str(builder)
     }
 
-    pub fn get_local_type(&self, n: usize) -> VariableWrite {
-        self.locals_stack
+    pub fn get_inlined_arg_type(&self, n: usize) -> VariableWrite {
+        self.inlined_func_args_stack
             .last()
-            .and_then(|locals| locals.get(n))
+            .and_then(|args| args.get(n))
             .map(|(v, skip)| VariableWrite {
                 ty: (*v).into(),
                 skip: *skip,

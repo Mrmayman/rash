@@ -214,21 +214,21 @@ fn bool_return() {
 }
 
 #[test]
-fn locals() {
-    let memory = run_code(vec![ScratchBlock::LocalsWith(
+fn inline_args() {
+    let memory = run_code(vec![ScratchBlock::InlinedFunction(
         vec![4.0.into()],
         vec![
-            set(Ptr(0), ScratchBlock::LocalsGet(0)),
-            ScratchBlock::LocalsWith(
+            set(Ptr(0), ScratchBlock::InlinedFunctionGetArg(0)),
+            ScratchBlock::InlinedFunction(
                 vec![3.0.into(), "2".into(), true.into()],
                 vec![
-                    set(Ptr(1), ScratchBlock::LocalsGet(0)),
-                    set(Ptr(2), ScratchBlock::LocalsGet(1)),
-                    set(Ptr(3), ScratchBlock::LocalsGet(2)),
-                    set(Ptr(4), ScratchBlock::LocalsGet(1)),
-                    ScratchBlock::LocalsWith(
+                    set(Ptr(1), ScratchBlock::InlinedFunctionGetArg(0)),
+                    set(Ptr(2), ScratchBlock::InlinedFunctionGetArg(1)),
+                    set(Ptr(3), ScratchBlock::InlinedFunctionGetArg(2)),
+                    set(Ptr(4), ScratchBlock::InlinedFunctionGetArg(1)),
+                    ScratchBlock::InlinedFunction(
                         vec![5.0.into()],
-                        vec![set(Ptr(5), ScratchBlock::LocalsGet(0))],
+                        vec![set(Ptr(5), ScratchBlock::InlinedFunctionGetArg(0))],
                     ),
                 ],
             ),

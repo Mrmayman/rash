@@ -1,4 +1,4 @@
-`LocalsWith` are immutable, local-scoped value bindings without allocating
+`InlinedFunction` are immutable, local-scoped value bindings without allocating
 Scratch variables. Primarily used to preserve argument
 semantics during function inlining.
 
@@ -31,7 +31,7 @@ def main() {
 }
 ```
 
-With `LocalsWith`, the argument value is preserved:
+With `InlinedFunction`, the argument value is preserved:
 
 ```txt
 def main() {

@@ -9,8 +9,8 @@ use std::collections::HashSet;
 fn arg(n: usize) -> ScratchBlock {
     ScratchBlock::FunctionGetArg(n)
 }
-fn local(n: usize) -> ScratchBlock {
-    ScratchBlock::LocalsGet(n)
+fn inl_arg(n: usize) -> ScratchBlock {
+    ScratchBlock::InlinedFunctionGetArg(n)
 }
 fn call_nr<T: Into<Input>>(id: CustomBlockId, args: Vec<T>) -> ScratchBlock {
     ScratchBlock::FunctionCallNoScreenRefresh(id, args.into_iter().map(|n| n.into()).collect())
@@ -22,7 +22,7 @@ fn refresh() -> ScratchBlock {
     ScratchBlock::ScreenRefresh
 }
 fn lw<T: Into<Input>>(args: Vec<T>, body: Vec<ScratchBlock>) -> ScratchBlock {
-    ScratchBlock::LocalsWith(args.into_iter().map(|n| n.into()).collect(), body)
+    ScratchBlock::InlinedFunction(args.into_iter().map(|n| n.into()).collect(), body)
 }
 
 struct Fixture {
@@ -127,7 +127,7 @@ fn inlines_single_caller_and_rewrites_args() {
 
     assert_blocks(
         fx.body(a),
-        &[lw(vec![arg(0), arg(0)], vec![local(0), local(1)])],
+        &[lw(vec![arg(0), arg(0)], vec![inl_arg(0), inl_arg(1)])],
     );
     assert_blocks(fx.body(b), &[arg(0), arg(1)]); // callee untouched
 }
@@ -141,8 +141,8 @@ fn inline_multiple_callers() {
 
     assert!(inline(&mut fx, &[(b, vec![a1, a2])]));
 
-    assert_blocks(fx.body(a1), &[lw(vec![arg(0)], vec![local(0)])]);
-    assert_blocks(fx.body(a2), &[lw(vec![arg(0)], vec![local(0)])]);
+    assert_blocks(fx.body(a1), &[lw(vec![arg(0)], vec![inl_arg(0)])]);
+    assert_blocks(fx.body(a2), &[lw(vec![arg(0)], vec![inl_arg(0)])]);
 }
 
 // TODO: I am kinda iffy about this one
@@ -162,8 +162,8 @@ fn inlines_all_call_sites_from_the_single_parent() {
     assert_blocks(
         fx.body(a),
         &[
-            lw(vec![arg(0)], vec![local(0)]),
-            lw(vec![arg(1)], vec![local(0)]),
+            lw(vec![arg(0)], vec![inl_arg(0)]),
+            lw(vec![arg(1)], vec![inl_arg(0)]),
         ],
     );
 }
@@ -202,7 +202,7 @@ fn inlines_refresh_block_without_refresh_content() {
     let a = fx.add(vec![call_sr(b, vec![arg(0)])], true, 0);
 
     assert!(inline(&mut fx, &[(b, vec![a])]));
-    assert_blocks(fx.body(a), &[lw(vec![arg(0)], vec![local(0)])]);
+    assert_blocks(fx.body(a), &[lw(vec![arg(0)], vec![inl_arg(0)])]);
 }
 
 #[test]
@@ -243,10 +243,13 @@ fn multi_level_inline_nests_when_callee_is_processed_first() {
 
     assert!(inline(&mut fx, &[(c, vec![b]), (b, vec![a])]));
 
-    assert_blocks(fx.body(b), &[lw(vec![arg(0)], vec![local(0)])]);
+    assert_blocks(fx.body(b), &[lw(vec![arg(0)], vec![inl_arg(0)])]);
     assert_blocks(
         fx.body(a),
-        &[lw(vec![arg(0)], vec![lw(vec![local(0)], vec![local(0)])])],
+        &[lw(
+            vec![arg(0)],
+            vec![lw(vec![inl_arg(0)], vec![inl_arg(0)])],
+        )],
     );
 }
 
@@ -262,10 +265,10 @@ fn multi_level_inline_in_reverse_order_leaves_call_for_next_round() {
 
     assert!(inline(&mut fx, &[(b, vec![a]), (c, vec![b])]));
 
-    assert_blocks(fx.body(b), &[lw(vec![arg(0)], vec![local(0)])]);
+    assert_blocks(fx.body(b), &[lw(vec![arg(0)], vec![inl_arg(0)])]);
     assert_blocks(
         fx.body(a),
-        &[lw(vec![arg(0)], vec![call_nr(c, vec![local(0)])])],
+        &[lw(vec![arg(0)], vec![call_nr(c, vec![inl_arg(0)])])],
     );
 }
 

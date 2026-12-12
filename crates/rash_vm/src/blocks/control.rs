@@ -226,7 +226,7 @@ impl Compiler<'_> {
                     let expected = i
                         .expected_type(
                             &|v| self.vars.get_type(v),
-                            &|n| self.get_local_type(n),
+                            &|n| self.get_inlined_arg_type(n),
                             &|l| self.lists.get_type(l),
                             &|i| self.args_list[i].into(),
                         )
@@ -308,7 +308,7 @@ impl Compiler<'_> {
         t.effects(
             &self.custom_block_effects,
             &|v| self.vars.get_type(v),
-            &|n| self.get_local_type(n),
+            &|n| self.get_inlined_arg_type(n),
             &mut |_| {}, // We don't care if it returns early
             &mut |_, _| {},
             &|i| self.args_list[i].into(),
@@ -322,7 +322,7 @@ impl Compiler<'_> {
         let mut effects = t.effects(
             &self.custom_block_effects,
             var_ty,
-            &|n| self.get_local_type(n),
+            &|n| self.get_inlined_arg_type(n),
             &mut |e| {
                 if let Some(early) = &mut early_eff {
                     early.merge(&e, var_ty);
@@ -681,11 +681,11 @@ impl Compiler<'_> {
         clobber
     }
 
-    /// See [`ScratchBlock::LocalsWith`] for a brief overview.
-    pub fn control_locals_with(
+    /// See [`ScratchBlock::InlinedFunction`] for a brief overview.
+    pub fn control_inlined_fn(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        locals: &[Input],
+        args: &[Input],
         blocks: &Vec<ScratchBlock>,
     ) {
         let early_returns = blocks.iter().any(|n| {
@@ -702,14 +702,14 @@ impl Compiler<'_> {
             ret
         });
 
-        let locals = locals
+        let args = args
             .iter()
             .map(|n| {
                 (
                     n.get_value(self, builder),
                     n.get_skip(
                         &mut |n| self.vars.get_type(n),
-                        &|n| self.get_local_type(n),
+                        &|n| self.get_inlined_arg_type(n),
                         &|n| self.lists.get_type(n),
                         &|i| self.args_list[i].into(),
                     ),
@@ -719,7 +719,7 @@ impl Compiler<'_> {
 
         // TODO: Implement move semantics so we don't clone this stuff
 
-        self.locals_stack.push(locals);
+        self.inlined_func_args_stack.push(args);
 
         let end_state = early_returns.then(|| {
             let effects = self.effects_with_early_returns(blocks.as_slice());
@@ -771,7 +771,7 @@ impl Compiler<'_> {
         }
 
         let stack = self
-            .locals_stack
+            .inlined_func_args_stack
             .pop()
             .expect("stack should have an element, we just pushed earlier");
 

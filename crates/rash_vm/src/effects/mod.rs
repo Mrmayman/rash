@@ -14,10 +14,10 @@ pub trait CheckEffects<T: TypeLattice = VarTypeChecked> {
         &self,
         block_eff: &impl Fn(CustomBlockId) -> Effects<T>,
         var_ty: &dyn Fn(Ptr) -> VariableWrite<T>,
-        local_ty: &dyn Fn(usize) -> VariableWrite<T>,
+        inlined_args_ty: &dyn Fn(usize) -> VariableWrite<T>,
         throw_early_ret: &mut dyn FnMut(Effects<T>),
         throw_call_func: &mut dyn FnMut(CustomBlockId, CallSiteInfo<T>),
-        args_list: &dyn Fn(usize) -> VariableWrite<T>,
+        args_ty: &dyn Fn(usize) -> VariableWrite<T>,
         list_ty: &dyn Fn(ListId) -> VariableWrite<T>,
     ) -> Effects<T>;
 }
@@ -184,7 +184,7 @@ impl<T: TypeLattice> CheckEffects<T> for ScratchBlock {
                 final_effects.may_not_happen = true;
                 final_effects
             }
-            ScratchBlock::LocalsWith(inputs, blocks) => {
+            ScratchBlock::InlinedFunction(inputs, blocks) => {
                 let mut input_effects: Option<Effects<T>> = None;
                 for i in inputs {
                     let e = i.effects(c, v, lc, e, f, args, li);
@@ -292,7 +292,7 @@ impl<T: TypeLattice> CheckEffects<T> for ScratchBlock {
             | ScratchBlock::SensingMouseY
             | ScratchBlock::MotionSetRotationStyle(_)
             | ScratchBlock::MotionGetDirection
-            | ScratchBlock::LocalsGet(_)
+            | ScratchBlock::InlinedFunctionGetArg(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::SensingDaysSince2000 => Effects::new(),
         }

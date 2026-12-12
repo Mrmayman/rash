@@ -128,30 +128,30 @@ impl Input {
     pub(crate) fn get_skip<T: TypeLattice>(
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
-        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        inlined_argstype: &impl Fn(usize) -> VariableWrite<T>,
         listtype: &impl Fn(ListId) -> VariableWrite<T>,
-        args_list: &impl Fn(usize) -> VariableWrite<T>,
+        argstype: &impl Fn(usize) -> VariableWrite<T>,
     ) -> SkipFlags {
-        let skip_nan = !self.could_be_nan(vartype, localtype, listtype, args_list);
-        let skip_utf16 = !self.could_be_utf16(vartype, localtype, listtype, args_list);
+        let skip_nan = !self.could_be_nan(vartype, inlined_argstype, listtype, argstype);
+        let skip_utf16 = !self.could_be_utf16(vartype, inlined_argstype, listtype, argstype);
         SkipFlags::new(skip_nan, skip_utf16)
     }
 
     pub(crate) fn could_be_nan<T: TypeLattice>(
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
-        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        inlined_argstype: &impl Fn(usize) -> VariableWrite<T>,
         listtype: &impl Fn(ListId) -> VariableWrite<T>,
-        args_list: &impl Fn(usize) -> VariableWrite<T>,
+        argstype: &impl Fn(usize) -> VariableWrite<T>,
     ) -> bool {
         match self {
             Input::Obj(obj) => obj.convert_to_number().is_nan(),
             Input::Block(block) => {
                 if let ScratchBlock::FunctionGetArg(idx) = **block {
-                    return !args_list(idx).skip.contains(SkipFlags::NAN);
+                    return !argstype(idx).skip.contains(SkipFlags::NAN);
                 }
                 block
-                    .return_type(vartype, localtype, listtype, args_list)
+                    .return_type(vartype, inlined_argstype, listtype, argstype)
                     .is_none_or(|n| !n.skip.contains(SkipFlags::NAN))
             }
         }
@@ -160,18 +160,18 @@ impl Input {
     pub(crate) fn could_be_utf16<T: TypeLattice>(
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
-        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        inlined_argstype: &impl Fn(usize) -> VariableWrite<T>,
         listtype: &impl Fn(ListId) -> VariableWrite<T>,
-        args_list: &impl Fn(usize) -> VariableWrite<T>,
+        argstype: &impl Fn(usize) -> VariableWrite<T>,
     ) -> bool {
         match self {
             Input::Obj(obj) => !obj.skip_utf16(),
             Input::Block(block) => {
                 if let ScratchBlock::FunctionGetArg(idx) = **block {
-                    return !args_list(idx).skip.contains(SkipFlags::UTF16);
+                    return !argstype(idx).skip.contains(SkipFlags::UTF16);
                 }
                 block
-                    .return_type(vartype, localtype, listtype, args_list)
+                    .return_type(vartype, inlined_argstype, listtype, argstype)
                     .is_none_or(|n| !n.skip.contains(SkipFlags::UTF16))
             }
         }
@@ -180,9 +180,9 @@ impl Input {
     pub fn expected_type<T: TypeLattice>(
         &self,
         mut vartype: &impl Fn(Ptr) -> VariableWrite<T>,
-        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        inlined_argstype: &impl Fn(usize) -> VariableWrite<T>,
         listtype: &impl Fn(ListId) -> VariableWrite<T>,
-        args: &impl Fn(usize) -> VariableWrite<T>,
+        argstype: &impl Fn(usize) -> VariableWrite<T>,
     ) -> VariableWrite<T> {
         match self {
             Input::Obj(o) => VariableWrite {
@@ -191,7 +191,7 @@ impl Input {
                 direct: true,
             },
             Input::Block(b) => b
-                .return_type(&mut vartype, localtype, listtype, args)
+                .return_type(&mut vartype, inlined_argstype, listtype, argstype)
                 .expect("Shouldn't take return value of non-returning block"),
         }
     }
@@ -301,7 +301,7 @@ impl Input {
         if !crate::config::fast_nan()
             && self.could_be_nan(
                 &mut |ptr| compiler.vars.get_type(ptr),
-                &|n| compiler.get_local_type(n),
+                &|n| compiler.get_inlined_arg_type(n),
                 &|n| compiler.lists.get_type(n),
                 &|n| compiler.args_list[n].into(),
             )

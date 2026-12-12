@@ -81,18 +81,18 @@ pub enum ScratchBlock {
     FunctionCallNoScreenRefresh(CustomBlockId, Vec<Input>),
     FunctionCallScreenRefresh(CustomBlockId, Vec<Input>),
     FunctionGetArg(usize),
-    #[doc = include_str!("../../../../docs/LOCALS_WITH.md")]
-    LocalsWith(Vec<Input>, Vec<ScratchBlock>),
-    /// Gets the nth local from the most recently entered [`ScratchBlock::LocalsWith`].
+    #[doc = include_str!("../../../../docs/INLINED_FN.md")]
+    InlinedFunction(Vec<Input>, Vec<ScratchBlock>),
+    /// Gets the nth argument from the most recently entered [`ScratchBlock::InlinedFunction`].
     ///
     /// ```txt
     /// with [a, b, c] {
     ///     with [d, e] {
-    ///         LocalsGet(1) // returns e, not b
+    ///         InlinedFunctionGetArg(1) // returns e, not b
     ///     }
     /// }
     /// ```
-    LocalsGet(usize),
+    InlinedFunctionGetArg(usize),
     /// A block to trigger a screen refresh.
     ///
     /// Similar to coroutines in other languages,
@@ -132,13 +132,13 @@ impl ScratchBlock {
     pub fn return_type<T: TypeLattice>(
         &self,
         vartype: &mut impl FnMut(Ptr) -> VariableWrite<T>,
-        localtype: &impl Fn(usize) -> VariableWrite<T>,
+        inline_argtype: &impl Fn(usize) -> VariableWrite<T>,
         listtype: &impl Fn(ListId) -> VariableWrite<T>,
-        args_list: &impl Fn(usize) -> VariableWrite<T>,
+        argtype: &impl Fn(usize) -> VariableWrite<T>,
     ) -> Option<VariableWrite<T>> {
         match self {
             ScratchBlock::VarRead(ptr) => Some(vartype(*ptr)),
-            ScratchBlock::LocalsGet(n) => Some(localtype(*n)),
+            ScratchBlock::InlinedFunctionGetArg(n) => Some(inline_argtype(*n)),
             ScratchBlock::OpRandom(_, _)
             | ScratchBlock::OpSqrt(_)
             | ScratchBlock::OpMod(_, _)
@@ -147,7 +147,7 @@ impl ScratchBlock {
             | ScratchBlock::OpAsin(_)
             | ScratchBlock::OpAcos(_)
             | ScratchBlock::OpDiv(_, _) => Some(VariableWrite::new_no_skip(T::NUMBER)),
-            ScratchBlock::FunctionGetArg(n) => Some(args_list(*n)),
+            ScratchBlock::FunctionGetArg(n) => Some(argtype(*n)),
 
             ScratchBlock::ListRead(l, _) => Some(listtype(*l)),
 
@@ -188,12 +188,12 @@ impl ScratchBlock {
 
             ScratchBlock::OpStrLetterOf(_, s) => Some(VariableWrite::new(
                 T::STRING,
-                s.get_skip(vartype, localtype, listtype, args_list),
+                s.get_skip(vartype, inline_argtype, listtype, argtype),
             )),
             ScratchBlock::OpStrJoin(a, b) => Some(VariableWrite::new(
                 T::STRING,
-                a.get_skip(vartype, localtype, listtype, args_list)
-                    & b.get_skip(vartype, localtype, listtype, args_list),
+                a.get_skip(vartype, inline_argtype, listtype, argtype)
+                    & b.get_skip(vartype, inline_argtype, listtype, argtype),
             )),
 
             ScratchBlock::OpAnd(_, _)
@@ -222,7 +222,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionSetY(_)
             | ScratchBlock::ControlRepeatUntil(_, _)
             | ScratchBlock::LooksSetShown(_)
-            | ScratchBlock::LocalsWith(_, _)
+            | ScratchBlock::InlinedFunction(_, _)
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListPush(_, _)
             | ScratchBlock::MotionSetRotationStyle(_)
@@ -273,7 +273,7 @@ impl ScratchBlock {
             | ScratchBlock::FunctionGetArg(_)
             | ScratchBlock::SensingDaysSince2000
             | ScratchBlock::FunctionCallNoScreenRefresh(_, _)
-            | ScratchBlock::LocalsGet(_)
+            | ScratchBlock::InlinedFunctionGetArg(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListPush(_, _)
@@ -291,7 +291,7 @@ impl ScratchBlock {
             ScratchBlock::ControlIf(_, blocks)
             | ScratchBlock::ControlRepeatUntil(_, blocks)
             | ScratchBlock::ControlForever(blocks)
-            | ScratchBlock::LocalsWith(_, blocks)
+            | ScratchBlock::InlinedFunction(_, blocks)
             | ScratchBlock::ControlRepeat(_, blocks) => blocks
                 .iter()
                 .map(ScratchBlock::could_trigger_refresh)
@@ -353,7 +353,7 @@ impl ScratchBlock {
                     }
                 }
             }
-            ScratchBlock::LocalsWith(inputs, blocks) => {
+            ScratchBlock::InlinedFunction(inputs, blocks) => {
                 for i in inputs {
                     if let Input::Block(b) = i
                         && walk_inputs
@@ -470,7 +470,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionGetDirection
             | ScratchBlock::LooksSetShown(_)
             | ScratchBlock::SensingDaysSince2000
-            | ScratchBlock::LocalsGet(_)
+            | ScratchBlock::InlinedFunctionGetArg(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListAsValue(_)
@@ -514,7 +514,7 @@ impl ScratchBlock {
                     block.walk_mut(on_block, walk_inputs);
                 }
             }
-            ScratchBlock::LocalsWith(inputs, blocks) => {
+            ScratchBlock::InlinedFunction(inputs, blocks) => {
                 for i in inputs {
                     if let Input::Block(b) = i
                         && walk_inputs
@@ -606,7 +606,7 @@ impl ScratchBlock {
             | ScratchBlock::MotionGetY
             | ScratchBlock::LooksSetShown(_)
             | ScratchBlock::SensingDaysSince2000
-            | ScratchBlock::LocalsGet(_)
+            | ScratchBlock::InlinedFunctionGetArg(_)
             | ScratchBlock::SensingMouseDown
             | ScratchBlock::ListClear(_)
             | ScratchBlock::ListAsValue(_)
